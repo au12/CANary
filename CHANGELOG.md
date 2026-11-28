@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.2
+
+Fixes found by fuzzing (feeding the device and Glovebox millions of random and damaged inputs).
+Install it in place of 0.1.1.
+
+- Text the device sends is always valid UTF-8. A device name cut off in the middle of an emoji,
+  or a VIN with junk bytes in it, used to make every check-in fail.
+- Out-of-range numbers in settings, profiles, server replies and trip logs are clamped instead
+  of being converted with undefined results.
+- Checks ignore impossible values (such as a division by zero) instead of storing them.
+- The plain LubeLogger path rounds the odometer down like the dashboard, and never files a
+  reading dated 1970 when the clock is not set yet.
+- New: fuzzing harnesses in `host/fuzz` (see docs/development.md).
+
 ## 0.1.1
 
 Fixes from a full review before the first drive. Install it in place of 0.1.0

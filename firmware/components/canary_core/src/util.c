@@ -104,6 +104,32 @@ void cn_jw_end_obj(cn_jw *w) { jw_close(w, '}'); }
 void cn_jw_arr(cn_jw *w) { jw_open(w, '['); }
 void cn_jw_end_arr(cn_jw *w) { jw_close(w, ']'); }
 
+/* Length of the well-formed UTF-8 character at p (1 to 4), or 0 for a stray or invalid byte. */
+static int utf8_len(const unsigned char *p)
+{
+    if (*p < 0x80) return 1;
+    int len = *p >= 0xF0 && *p <= 0xF4 ? 4 : *p >= 0xE0 && *p <= 0xEF ? 3 : *p >= 0xC2 && *p <= 0xDF ? 2 : 0;
+    for (int k = 1; k < len; k++)
+        if ((p[k] & 0xC0) != 0x80) return 0;
+    if (len == 3 && ((*p == 0xE0 && p[1] < 0xA0) || (*p == 0xED && p[1] >= 0xA0))) return 0; /* overlong, surrogate */
+    if (len == 4 && ((*p == 0xF0 && p[1] < 0x90) || (*p == 0xF4 && p[1] >= 0x90))) return 0;
+    return len;
+}
+
+void cn_utf8_clean(char *s)
+{
+    unsigned char *r = (unsigned char *)s, *w = r;
+    while (*r) {
+        int len = utf8_len(r);
+        if (!len) {
+            r++;
+            continue;
+        }
+        while (len--) *w++ = *r++;
+    }
+    *w = 0;
+}
+
 static void jw_escaped(cn_buf *b, const char *s)
 {
     cn_buf_put(b, "\"", 1);
@@ -115,10 +141,21 @@ static void jw_escaped(cn_buf *b, const char *s)
         case '\r': cn_buf_put(b, "\\r", 2); break;
         case '\t': cn_buf_put(b, "\\t", 2); break;
         default:
-            if (*p < 0x20)
+            if (*p < 0x20) {
                 cn_buf_printf(b, "\\u%04x", *p);
-            else
+            } else if (*p < 0x80) {
                 cn_buf_put(b, (const char *)p, 1);
+            } else {
+                /* JSON must be valid UTF-8 (Glovebox refuses anything else): copy whole, well-formed
+                 * characters and put U+FFFD in place of stray bytes, such as a VIN with junk in it */
+                int len = utf8_len(p);
+                if (len) {
+                    cn_buf_put(b, (const char *)p, (size_t)len);
+                    p += len - 1;
+                } else {
+                    cn_buf_put(b, "\xEF\xBF\xBD", 3);
+                }
+            }
         }
     }
     cn_buf_put(b, "\"", 1);
@@ -213,6 +250,16 @@ void cn_strlcpy(char *dst, const char *src, size_t n)
     if (!src) src = "";
     size_t i = 0;
     for (; i + 1 < n && src[i]; i++) dst[i] = src[i];
+    if (src[i]) {
+        /* cut short: never leave half a UTF-8 character at the end (an emoji in a device name) */
+        size_t k = i;
+        while (k > 0 && ((unsigned char)dst[k - 1] & 0xC0) == 0x80) k--;
+        if (k > 0 && ((unsigned char)dst[k - 1] & 0xC0) == 0xC0) {
+            unsigned char lead = (unsigned char)dst[k - 1];
+            size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : 2;
+            if (i - (k - 1) < need) i = k - 1;
+        }
+    }
     dst[i] = 0;
 }
 
@@ -240,6 +287,13 @@ int cn_parse_hex(const char *s, uint8_t *out, int cap)
         s += 2;
     }
     return n;
+}
+
+int cn_clamp_int(double v, int lo, int hi)
+{
+    if (!(v >= lo)) return lo; /* also NaN */
+    if (v > hi) return hi;
+    return (int)v;
 }
 
 uint32_t cn_parse_u32(const char *s, int base, bool *ok)

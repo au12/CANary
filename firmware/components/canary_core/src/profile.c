@@ -249,8 +249,8 @@ static bool parse_source(cn_profile *p, cn_signal *s, const cJSON *j, cn_source 
     out->mul = jnum(j, "mul", 1.0);
     out->div = jnum(j, "div", 1.0);
     out->add = jnum(j, "add", 0.0);
-    out->bit = (uint16_t)jnum(j, "bit", 0);
-    out->len = (uint8_t)jnum(j, "len", 8);
+    out->bit = (uint16_t)cn_clamp_int(jnum(j, "bit", 0), 0, 65535);
+    out->len = (uint8_t)cn_clamp_int(jnum(j, "len", 8), 0, 64);
     out->sign = jbool(j, "sign", false);
     out->lsb = jbool(j, "lsb", false);
     out->req = -1;
@@ -308,8 +308,8 @@ static bool build(cn_profile *p, const cJSON *doc, char *err, size_t err_len)
 {
     const cJSON *it;
     const cJSON *can = cJSON_GetObjectItemCaseSensitive(doc, "can");
-    p->can_bitrate = (int)jnum(can, "bitrate", 0);
-    p->can_id_bits = (int)jnum(can, "id_bits", 0);
+    p->can_bitrate = cn_clamp_int(jnum(can, "bitrate", 0), 0, 1000000);
+    p->can_id_bits = cn_clamp_int(jnum(can, "id_bits", 0), 0, 29);
 
     /* ecu 0 is always the OBD-II functional address; its ids are filled in at protocol detection */
     cn_strlcpy(p->ecus[0].id, "obd", sizeof(p->ecus[0].id));
@@ -370,7 +370,7 @@ static bool build(cn_profile *p, const cJSON *doc, char *err, size_t err_len)
         cn_strlcpy(s->unit, jstr(it, "unit"), sizeof(s->unit));
         cn_strlcpy(s->group, jstr(it, "group") ? jstr(it, "group") : "other", sizeof(s->group));
         s->rate = (uint8_t)lookup(k_rates, CN_RATE__N, jstr(it, "rate"), CN_RATE_MED);
-        s->dec = (uint8_t)jnum(it, "dec", 1);
+        s->dec = (uint8_t)cn_clamp_int(jnum(it, "dec", 1), 0, 6); /* the page rounds with it */
         s->log = jbool(it, "log", true);
         s->active = -1;
         const cJSON *lo = cJSON_GetObjectItemCaseSensitive(it, "min"), *hi = cJSON_GetObjectItemCaseSensitive(it, "max");
@@ -428,9 +428,9 @@ static bool build(cn_profile *p, const cJSON *doc, char *err, size_t err_len)
         cn_strlcpy(m->category, jstr(it, "category") ? jstr(it, "category") : "General", sizeof(m->category));
         cn_strlcpy(m->unit, jstr(it, "unit"), sizeof(m->unit));
         m->stat = (uint8_t)lookup(k_stats, CN_STAT__N, jstr(it, "stat"), CN_STAT_MEAN);
-        m->dec = (uint8_t)jnum(it, "dec", 1);
-        m->min_time_s = (float)jnum(it, "min_time_s", 10);
-        m->settle_s = (float)jnum(it, "settle_s", 0);
+        m->dec = (uint8_t)cn_clamp_int(jnum(it, "dec", 1), 0, 6);
+        m->min_time_s = (float)fmin(fmax(jnum(it, "min_time_s", 10), 0), 86400);
+        m->settle_s = (float)fmin(fmax(jnum(it, "settle_s", 0), 0), 86400);
         m->ok_text = dupstr(jstr(it, "ok"));
         m->needs = dupstr(jstr(it, "needs"));
         m->rng = cn_fnv1a(id, strlen(id), 0) | 1u;
@@ -563,7 +563,7 @@ int cn_profile_match_vin(const char *profile_json, const char *vin)
     cJSON_ArrayForEach(pat, cJSON_GetObjectItemCaseSensitive(match, "vin"))
     {
         if (cJSON_IsString(pat) && cn_glob(pat->valuestring, vin)) {
-            score = (int)jnum(match, "priority", 10);
+            score = cn_clamp_int(jnum(match, "priority", 10), -1000, 1000);
             if (score < 1) score = 1;
             break;
         }

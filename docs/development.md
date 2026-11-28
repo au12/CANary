@@ -48,6 +48,26 @@ build-host/canary-sim --scenario worn --days 14 --wear 2.5 --tz -300 \
     --glovebox http://localhost:8080 --vehicle 1
 ```
 
+## Fuzzing
+
+`host/fuzz/` has libFuzzer harnesses for everything that reads outside input: expressions,
+profiles, settings, trouble-code and bit decoding, ISO-TP against a hostile bus, the web API,
+server replies during a sync, and trip logs and summaries found on the card. They run with
+AddressSanitizer and UndefinedBehaviorSanitizer and also check a few promises: no frame on the
+bus starts a service outside the read-only list, every JSON reply parses and is valid UTF-8,
+and settings read back exactly as written.
+
+```
+sudo apt install clang libclang-rt-18-dev
+cmake -S host -B build-fuzz -G Ninja -DCMAKE_C_COMPILER=clang -DCANARY_FUZZ=ON
+ninja -C build-fuzz fuzz_expr fuzz_bytes fuzz_isotp fuzz_profile fuzz_config fuzz_api fuzz_sync fuzz_trips
+mkdir -p corpus/api && build-fuzz/fuzz_api -max_total_time=300 corpus/api
+```
+
+The engine harnesses send the core's log to /dev/null; set `ASAN_OPTIONS=log_path=...` (and the
+same for `UBSAN_OPTIONS`) to keep a sanitizer report. Glovebox has a matching mutation fuzzer in
+`tools/CanaryFuzz` for its log reader, profile parser and expressions.
+
 ## The web page
 
 `firmware/web` is plain HTML, CSS and JavaScript with no build step and no dependencies. The

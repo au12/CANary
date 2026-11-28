@@ -26,14 +26,20 @@ void cn_config_defaults(cn_config *c)
 static void get_str(const cJSON *o, const char *k, char *dst, size_t n)
 {
     const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, k);
-    if (cJSON_IsString(v)) cn_strlcpy(dst, v->valuestring, n);
+    if (cJSON_IsString(v)) {
+        cn_strlcpy(dst, v->valuestring, n);
+        cn_utf8_clean(dst); /* stored text stays valid UTF-8, so it reads back exactly as written */
+    }
 }
 
 /* Secrets arrive as "" from a UI that was shown the redacted form; keep the stored value then. */
 static void get_secret(const cJSON *o, const char *k, char *dst, size_t n)
 {
     const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, k);
-    if (cJSON_IsString(v) && strcmp(v->valuestring, "\x01keep") != 0) cn_strlcpy(dst, v->valuestring, n);
+    if (cJSON_IsString(v) && strcmp(v->valuestring, "\x01keep") != 0) {
+        cn_strlcpy(dst, v->valuestring, n);
+        cn_utf8_clean(dst);
+    }
 }
 
 static void get_bool(const cJSON *o, const char *k, bool *dst)
@@ -46,8 +52,7 @@ static void get_int(const cJSON *o, const char *k, int *dst, int lo, int hi)
 {
     const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, k);
     if (cJSON_IsNumber(v)) {
-        int x = (int)v->valuedouble;
-        *dst = x < lo ? lo : x > hi ? hi : x;
+        *dst = cn_clamp_int(v->valuedouble, lo, hi);
     }
 }
 
@@ -93,6 +98,7 @@ bool cn_config_from_json(cn_config *c, const char *json)
                 const cJSON *pw = cJSON_GetObjectItemCaseSensitive(n, "pass");
                 if (cJSON_IsString(pw) && strcmp(pw->valuestring, "\x01keep") != 0) {
                     cn_strlcpy(w->pass, pw->valuestring, sizeof(w->pass));
+                    cn_utf8_clean(w->pass);
                 } else {
                     for (int i = 0; i < nold; i++)
                         if (!strcmp(old[i].ssid, w->ssid)) cn_strlcpy(w->pass, old[i].pass, sizeof(w->pass));

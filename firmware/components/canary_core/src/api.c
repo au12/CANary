@@ -460,9 +460,8 @@ static void api_series(cn_engine *e, const char *id, const cn_api_req *req, cn_a
         for (int k = 0; k < nwant; k++) {
             if (idx_of[k] != idx) continue;
             double v = strtod(end, NULL);
-            int b = (int)(t / bucket_ms);
-            if (b < 0) b = 0;
-            if (b >= points) b = points - 1;
+            if (!(fabs(v) <= 1e12) || t < 0) continue; /* a damaged line (also NaN) */
+            int b = cn_clamp_int(t / bucket_ms, 0, points - 1);
             cell *c = &cells[k * points + b];
             if (!c->n || v < c->lo) c->lo = (float)v;
             if (!c->n || v > c->hi) c->hi = (float)v;
@@ -705,7 +704,7 @@ static void api_time(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
         e->cfg.tz_offset_min = (int)tz->valuedouble;
         unlock(e);
     }
-    if (cJSON_IsNumber(u) && u->valuedouble > 1700000000 && e->pf.set_wall_s) {
+    if (cJSON_IsNumber(u) && u->valuedouble > 1700000000 && u->valuedouble < 4e9 && e->pf.set_wall_s) {
         int64_t wall = e->pf.wall_s(e->pf.ctx), browser = (int64_t)u->valuedouble;
         /* a browser clock is good enough to start with; a server clock will refine it */
         if (wall < 1700000000) {

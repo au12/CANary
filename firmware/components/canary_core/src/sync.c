@@ -116,7 +116,8 @@ static int detect_mode(cn_engine *e)
 static bool odometer_lubelogger(cn_engine *e, double odo_km)
 {
     bool miles = strcmp(e->cfg.odo_unit, "km") != 0;
-    long value = lround((miles ? odo_km / KM_PER_MILE : odo_km) + e->cfg.odo_offset);
+    /* whole units, never rounded up: the way an odometer reads, and the way Glovebox records it */
+    long value = (long)floor((miles ? odo_km / KM_PER_MILE : odo_km) + 1e-6) + e->cfg.odo_offset;
     char path[112];
     cn_http_resp r;
     snprintf(path, sizeof(path), "/api/vehicle/odometerrecords/latest?vehicleId=%d", e->cfg.gb_vehicle_id);
@@ -134,11 +135,16 @@ static bool odometer_lubelogger(cn_engine *e, double odo_km)
 
     int64_t wall = e->pf.wall_s(e->pf.ctx);
     char iso[24] = "";
-    if (wall > 0) cn_iso8601(wall + (int64_t)e->cfg.tz_offset_min * 60, iso);
+    if (wall > 1700000000) cn_iso8601(wall + (int64_t)e->cfg.tz_offset_min * 60, iso);
     iso[10] = 0; /* yyyy-MM-dd in local time */
+    if (!iso[0]) {
+        /* never file a reading under 1970: wait until the clock is set (by the server, Wi-Fi time or the page) */
+        set_error(e, "odometer: the device does not know today's date yet");
+        return false;
+    }
     char body[200];
     int n = snprintf(body, sizeof(body), "{\"date\":\"%s\",\"odometer\":\"%ld\",\"notes\":\"Synced by CANary\",\"tags\":\"canary\"}",
-                     iso[0] ? iso : "1970-01-01", value);
+                     iso, value);
     snprintf(path, sizeof(path), "/api/vehicle/odometerrecords/add?vehicleId=%d", e->cfg.gb_vehicle_id);
     st = request(e, "POST", path, "application/json", body, (size_t)n, &r);
     bool ok = st == 200 && !looks_like_html(&r) && !(r.body && strstr(r.body, "\"success\":false"));
@@ -261,7 +267,7 @@ static long json_long(const char *body, const char *key, long dflt)
 {
     cJSON *d = cJSON_Parse(body ? body : "");
     const cJSON *v = cJSON_GetObjectItemCaseSensitive(d, key);
-    long out = cJSON_IsNumber(v) ? (long)v->valuedouble : dflt;
+    long out = cJSON_IsNumber(v) && fabs(v->valuedouble) < 4e15 ? (long)v->valuedouble : dflt;
     cJSON_Delete(d);
     return out;
 }

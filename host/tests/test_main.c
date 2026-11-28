@@ -44,6 +44,20 @@ static void test_util(void)
     uint8_t b[8];
     CHECK(cn_parse_hex("22 F4 0c", b, 8) == 3 && b[0] == 0x22 && b[2] == 0x0C);
     CHECK(cn_parse_hex("2", b, 8) < 0);
+    /* text the device sends is always valid UTF-8 */
+    char small[8];
+    cn_strlcpy(small, "Car \xF0\x9F\x9A\x97", sizeof(small)); /* "Car " + an emoji that does not fit */
+    CHECK(!strcmp(small, "Car "));
+    cn_strlcpy(small, "Caf\xC3\xA9!", sizeof(small));
+    CHECK(!strcmp(small, "Caf\xC3\xA9!"));
+    cn_buf jb;
+    cn_buf_init(&jb);
+    cn_jw jw;
+    cn_jw_init(&jw, &jb);
+    cn_jw_str(&jw, "WVG\xFF\x80" "AB\xC3\xA9\xED\xA0\x80\xF0\x9F\x9A\x97");
+    CHECK(jb.p && !strcmp(jb.p, "\"WVG\xEF\xBF\xBD\xEF\xBF\xBD" "AB\xC3\xA9\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD\xF0\x9F\x9A\x97\""));
+    cn_buf_free(&jb);
+    CHECK(cn_clamp_int(1e300, 0, 10) == 10 && cn_clamp_int(-1e300, -5, 5) == -5 && cn_clamp_int(NAN, 3, 9) == 3 && cn_clamp_int(7.9, 0, 10) == 7);
     CHECK(cn_glob("3VV??7AX*", "3VV2B7AX5JM012345"));
     CHECK(!cn_glob("3VV??7AX*", "3VW2B7AX5JM012345"));
     CHECK(cn_glob("*", "") && cn_glob("WVG*", "WVGZZZ5NZJW000001"));

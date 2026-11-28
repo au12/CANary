@@ -42,7 +42,7 @@ void cn_monitors_tick(cn_profile *p, const double *vars, double trip_time_s, dou
         }
         if (++m->gate_run * TICK_S <= m->settle_s) continue; /* still settling */
         double v = cn_expr_eval(m->value, vars);
-        if (isnan(v)) continue;
+        if (!(fabs(v) <= 1e30)) continue; /* no value, or none a car could produce (x/0); keeps the float samples defined */
         if (m->stat == CN_STAT_TIME_TO) {
             /* "How long until X" has no answer when X already holds as the trip begins, such as a warm
              * engine being restarted: the check then sits this trip out. */

@@ -64,6 +64,11 @@ void cn_jw_kbool(cn_jw *w, const char *k, bool v);
 void cn_strlcpy(char *dst, const char *src, size_t n);
 int cn_parse_hex(const char *s, uint8_t *out, int cap); /* returns bytes, <0 on error */
 uint32_t cn_parse_u32(const char *s, int base, bool *ok);
+/* A number from outside (JSON, a log line) as an integer in [lo, hi]; NaN gives lo. Converting an
+ * out-of-range double straight to an integer is undefined behaviour in C. */
+int cn_clamp_int(double v, int lo, int hi);
+/* Drops bytes that are not part of a well-formed UTF-8 character, in place. */
+void cn_utf8_clean(char *s);
 uint32_t cn_crc32(uint32_t crc, const void *data, size_t len);
 uint32_t cn_fnv1a(const void *data, size_t len, uint32_t seed);
 void cn_iso8601(int64_t unix_s, char out[24]);
