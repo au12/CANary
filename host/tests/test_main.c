@@ -57,6 +57,19 @@ static void test_util(void)
     cn_jw_str(&jw, "WVG\xFF\x80" "AB\xC3\xA9\xED\xA0\x80\xF0\x9F\x9A\x97");
     CHECK(jb.p && !strcmp(jb.p, "\"WVG\xEF\xBF\xBD\xEF\xBF\xBD" "AB\xC3\xA9\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD\xF0\x9F\x9A\x97\""));
     cn_buf_free(&jb);
+    {
+        /* deeply nested JSON is refused, not parsed by recursion until the task's stack runs out */
+        char deep[200];
+        memset(deep, '[', 100);
+        memset(deep + 100, ']', 99);
+        deep[199] = 0;
+        cJSON *j = cJSON_Parse(deep);
+        CHECK(j == NULL);
+        cJSON_Delete(j);
+        cn_config c;
+        cn_config_defaults(&c);
+        CHECK(!cn_config_from_json(&c, deep));
+    }
     CHECK(cn_clamp_int(1e300, 0, 10) == 10 && cn_clamp_int(-1e300, -5, 5) == -5 && cn_clamp_int(NAN, 3, 9) == 3 && cn_clamp_int(7.9, 0, 10) == 7);
     CHECK(cn_glob("3VV??7AX*", "3VV2B7AX5JM012345"));
     CHECK(!cn_glob("3VV??7AX*", "3VW2B7AX5JM012345"));

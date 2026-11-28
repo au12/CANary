@@ -8,6 +8,8 @@
 #include "esp_ota_ops.h"
 #include "esp_sleep.h"
 #include "esp_system.h"
+#include "esp_heap_caps.h"
+#include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
@@ -23,6 +25,13 @@ static const char *TAG = "canary";
 cn_engine *g_engine;
 bool g_recovery;
 char g_device_id[20];
+volatile bool g_ota_active;
+
+/* Heartbeats: each long-running task notes the time it last went round its loop. */
+static volatile int64_t s_beat_vehicle, s_beat_sync;
+static bool s_recovery_auto; /* entered after repeated crashes, not by the button */
+
+static int64_t uptime_ms(void) { return esp_timer_get_time() / 1000; }
 
 /* Survives software resets but not power loss: counts boots that never got as far as "running fine". */
 static RTC_NOINIT_ATTR uint32_t s_boot_magic;
@@ -30,12 +39,16 @@ static RTC_NOINIT_ATTR uint32_t s_unstable_boots;
 
 static void vehicle_task(void *arg)
 {
-    for (;;) cn_vehicle_step(g_engine);
+    for (;;) {
+        s_beat_vehicle = uptime_ms();
+        cn_vehicle_step(g_engine);
+    }
 }
 
 static void sync_task(void *arg)
 {
     for (;;) {
+        s_beat_sync = uptime_ms();
         net_poll();
         if (g_engine) cn_sync_step(g_engine);
         vTaskDelay(pdMS_TO_TICKS(1000));
@@ -60,6 +73,17 @@ static void set_status_led(void)
         bsp_led(0, 0, 4); /* parked, waiting to sleep */
 }
 
+/* Restart in an orderly way: finish the drive being recorded, unmount the card. */
+static void restart_cleanly(const char *why)
+{
+    if (g_engine) {
+        cn_log(g_engine, 'e', "Restarting: %s", why);
+        if (g_engine->trip.active) cn_trip_end(g_engine, "restart");
+    }
+    sd_unmount();
+    esp_restart();
+}
+
 /* Car is off and everything is uploaded: stop the radios, put the board's parts to
  * sleep and doze, looking at the battery voltage every couple of seconds. The
  * device restarts cleanly when the engine starts (voltage rises) or the button is pressed. */
@@ -67,6 +91,7 @@ static void sleep_until_engine_start(const char *why)
 {
     cn_config cfg = g_engine->cfg;
     cn_log(g_engine, 'i', "Going to sleep (%s), battery %.2f V", why, (double)g_engine->vbat);
+    esp_task_wdt_delete(NULL); /* this loop dozes on purpose */
     web_stop();
     net_stop();
     vTaskDelay(pdMS_TO_TICKS(200));
@@ -88,12 +113,31 @@ static void sleep_until_engine_start(const char *why)
 
 static void housekeeping_task(void *arg)
 {
-    int sleepy = 0, held = 0;
+    int sleepy = 0, held = 0, low_heap = 0;
     bool was_pressed = false;
+    /* The hardware watchdog restarts the chip if this loop ever stops; this loop in turn watches the others. */
+    esp_task_wdt_add(NULL);
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(500));
-        int64_t up = esp_timer_get_time() / 1000000;
+        esp_task_wdt_reset();
+        int64_t up = esp_timer_get_time() / 1000000, now = uptime_ms();
         if (up > 90 && s_unstable_boots) s_unstable_boots = 0; /* this boot is fine */
+
+        /* Recovery entered on its own (several crashes in a row, or a power supply that browned out while
+         * cranking) must not become a permanent state: after 15 minutes without a firmware upload, try again. */
+        if (g_recovery && s_recovery_auto && up > 15 * 60 && !g_ota_active) esp_restart();
+
+        if (g_engine && !g_ota_active) {
+            /* a task that stopped going round its loop is stuck: say so and start over */
+            if (s_beat_vehicle && now - s_beat_vehicle > 3 * 60 * 1000) restart_cleanly("the vehicle task stopped responding");
+            bool uploading = g_engine->sync.busy && now - g_engine->sync.last_activity_ms < 3 * 60 * 1000;
+            if (s_beat_sync && now - s_beat_sync > 10 * 60 * 1000 && !uploading) restart_cleanly("the network task stopped responding");
+            /* Internal memory that keeps running out ends in a crash sooner or later; restart while the
+             * car is parked instead, or at once if it is nearly gone. */
+            size_t free_int = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+            low_heap = free_int < 20 * 1024 ? low_heap + 1 : 0;
+            if (free_int < 8 * 1024 || (low_heap > 120 && g_engine->vs == CN_VS_OFF)) restart_cleanly("internal memory is running out");
+        }
 
         /* button: a press opens the access point for 15 minutes; holding it 10 s resets the settings */
         bool pressed = bsp_button_pressed();
@@ -126,6 +170,7 @@ static void housekeeping_task(void *arg)
         if (!g_engine) continue;
 
         if (g_engine->reboot_requested) {
+            esp_task_wdt_reset();
             vTaskDelay(pdMS_TO_TICKS(1200));
             if (g_engine->trip.active) cn_trip_end(g_engine, "restart");
             sd_unmount();
@@ -136,12 +181,25 @@ static void housekeeping_task(void *arg)
             /* close the drive being recorded first: formatting under an open file corrupts the card */
             g_engine->pf.lock(g_engine->pf.ctx);
             if (g_engine->trip.active) cn_trip_end(g_engine, "SD card formatted");
+            esp_task_wdt_delete(NULL); /* formatting a large card takes longer than the watchdog allows */
             bool ok = sd_format();
+            esp_task_wdt_add(NULL);
             g_engine->pf.unlock(g_engine->pf.ctx);
             cn_trips_scan(g_engine);
             cn_log(g_engine, ok ? 'i' : 'e', ok ? "SD card formatted" : "SD card format failed");
         }
-        if (!sd_mounted() && (up % 30) == 0 && sd_mount()) {
+        if (sd_mounted() && (up % 30) == 0 && !sd_healthy()) {
+            /* Pulled out, or failing: let go of it cleanly so a card put back in is mounted fresh,
+             * instead of every write failing until the next restart. */
+            g_engine->pf.lock(g_engine->pf.ctx);
+            if (g_engine->trip.active && g_engine->trip.f) {
+                fclose(g_engine->trip.f);
+                g_engine->trip.f = NULL;
+            }
+            sd_unmount();
+            g_engine->pf.unlock(g_engine->pf.ctx);
+            cn_log(g_engine, 'w', "SD card removed or not answering; recording stopped until it is back");
+        } else if (!sd_mounted() && (up % 30) == 0 && sd_mount()) {
             cn_trips_scan(g_engine);
             cn_log(g_engine, 'i', "SD card inserted");
         }
@@ -182,6 +240,7 @@ void app_main(void)
     if (s_unstable_boots >= 5) {
         ESP_LOGE(TAG, "%u unstable boots in a row: starting in recovery mode", (unsigned)s_unstable_boots);
         g_recovery = true;
+        s_recovery_auto = true;
         s_unstable_boots = 0;
     }
 
@@ -210,6 +269,7 @@ void app_main(void)
     if (!g_engine) {
         ESP_LOGE(TAG, "engine failed to start; recovery mode");
         g_recovery = true;
+        s_recovery_auto = true;
         web_start();
         xTaskCreate(sync_task, "net", 6144, NULL, 4, NULL);
         xTaskCreate(housekeeping_task, "house", 4096, NULL, 3, NULL);

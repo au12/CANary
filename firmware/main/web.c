@@ -93,6 +93,7 @@ static esp_err_t handle_ota(httpd_req_t *req)
     if (!error && (size_t)req->content_len > part->size) error = "firmware is too large for this device";
     if (!error && g_engine && g_engine->trip.active) cn_trip_end(g_engine, "firmware update");
     if (!error && esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &h) != ESP_OK) error = "could not start the update";
+    g_ota_active = !error;
     int remaining = req->content_len, stalls = 0;
     bool first = true;
     while (!error && remaining > 0) {
@@ -115,6 +116,7 @@ static esp_err_t handle_ota(httpd_req_t *req)
         remaining -= n;
     }
     free(buf);
+    g_ota_active = false;
     if (!error && esp_ota_end(h) != ESP_OK) error = "the image failed verification";
     else if (error && h) esp_ota_abort(h);
     if (!error && esp_ota_set_boot_partition(part) != ESP_OK) error = "could not switch to the new firmware";

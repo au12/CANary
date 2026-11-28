@@ -40,7 +40,9 @@ static int request(cn_engine *e, const char *method, const char *path, const cha
     cn_http_req req = {.method = method, .url = url, .api_key = e->cfg.gb_api_key, .content_type = ctype, .body = body,
                        .body_len = len, .timeout_ms = 20000};
     memset(resp, 0, sizeof(*resp));
-    if (!e->pf.http || e->pf.http(e->pf.ctx, &req, resp) != 0) {
+    int rc = e->pf.http ? e->pf.http(e->pf.ctx, &req, resp) : -1;
+    e->sync.last_activity_ms = now_ms(e);
+    if (rc != 0) {
         resp->status = -1;
         return -1;
     }
@@ -374,8 +376,11 @@ void cn_sync_step(cn_engine *e)
     bool first = !e->sync.did_connect_sync;
     int64_t since = e->sync.last_attempt_ms ? now - e->sync.last_attempt_ms : INT64_MAX;
     bool failing = e->sync.last_error[0] != 0;
-    bool retry = since > (failing ? 60000 : 15 * 60 * 1000);
-    bool pending_retry = e->sync.pending_trips > 0 && since > 60000;
+    /* a server that is down gets asked again after 1, 2, 4, 8, then every 15 minutes, not every minute for days */
+    int64_t backoff = failing ? (int64_t)60000 << (e->sync.failures < 4 ? e->sync.failures : 4) : 60000;
+    if (backoff > 15 * 60 * 1000) backoff = 15 * 60 * 1000;
+    bool retry = since > (failing ? backoff : 15 * 60 * 1000);
+    bool pending_retry = e->sync.pending_trips > 0 && since > backoff;
     bool due = e->sync.force || (first && (!failing || since > 30000)) || retry || pending_retry;
     if (!configured) e->sync.mode = CN_SYNC_NONE;
     unlock(e);
@@ -421,6 +426,7 @@ void cn_sync_step(cn_engine *e)
         }
     }
     lock(e);
+    e->sync.failures = ok ? 0 : e->sync.failures + 1;
     if (ok) {
         e->sync.did_connect_sync = true;
         e->sync.last_ok_wall = e->pf.wall_s(e->pf.ctx);

@@ -14,7 +14,7 @@ string(STRIP "${CN_VERSION}" CN_VERSION)
 file(GLOB CORE_SRC ${CORE}/src/*.c)
 add_library(canary_core STATIC ${CORE_SRC} third_party/cJSON/cJSON.c)
 target_include_directories(canary_core PUBLIC ${CORE}/include third_party/cJSON)
-target_compile_definitions(canary_core PUBLIC CN_FW_VERSION="${CN_VERSION}" _GNU_SOURCE)
+target_compile_definitions(canary_core PUBLIC CN_FW_VERSION="${CN_VERSION}" _GNU_SOURCE CJSON_NESTING_LIMIT=24) # as on the device
 target_compile_options(canary_core PRIVATE -Wall -Wextra -Wshadow -Wno-unused-parameter)
 set_source_files_properties(third_party/cJSON/cJSON.c PROPERTIES COMPILE_OPTIONS "-w")
 target_link_libraries(canary_core PUBLIC m)
@@ -35,6 +35,14 @@ target_compile_options(canary-tests PRIVATE -Wall -Wextra -Wno-unused-parameter)
 target_compile_definitions(canary-tests PRIVATE REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_link_libraries(canary-tests PRIVATE canary_sim)
 add_test(NAME core COMMAND canary-tests)
+
+# Months of use in virtual time: canary-soak [days]. Linux only (it reads glibc heap figures and /proc).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_executable(canary-soak tests/soak.c)
+  target_compile_options(canary-soak PRIVATE -Wall -Wextra -Wno-unused-parameter)
+  target_compile_definitions(canary-soak PRIVATE PROFILES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../profiles")
+  target_link_libraries(canary-soak PRIVATE canary_sim)
+endif()
 
 # Fuzzing (clang only): cmake -S host -B build-fuzz -G Ninja -DCMAKE_C_COMPILER=clang -DCANARY_FUZZ=ON
 option(CANARY_FUZZ "Build libFuzzer harnesses" OFF)

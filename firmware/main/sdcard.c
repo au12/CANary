@@ -33,7 +33,8 @@ bool sd_mount(void)
     slot.d3 = BOARD_SD_D3;
     slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
     /* Never format behind the owner's back: an unreadable card is reported and can be formatted from the web UI. */
-    esp_vfs_fat_sdmmc_mount_config_t cfg = {.format_if_mount_failed = false, .max_files = 6, .allocation_unit_size = 32 * 1024};
+    /* open at once: the drive being recorded, an upload, the device log, summaries, and a few downloads or charts */
+    esp_vfs_fat_sdmmc_mount_config_t cfg = {.format_if_mount_failed = false, .max_files = 16, .allocation_unit_size = 32 * 1024};
     esp_err_t err = esp_vfs_fat_sdmmc_mount(MOUNT, &host, &slot, &cfg, &s_card);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "no usable SD card (%s)", esp_err_to_name(err));
@@ -55,6 +56,8 @@ void sd_unmount(void)
 
 bool sd_mounted(void) { return s_card != NULL; }
 
+bool sd_healthy(void) { return s_card && sdmmc_get_status(s_card) == ESP_OK; }
+
 int sd_info(uint64_t *total, uint64_t *free_bytes)
 {
     if (!s_card) return -1;
@@ -75,7 +78,7 @@ bool sd_format(void)
         slot.d2 = BOARD_SD_D2;
         slot.d3 = BOARD_SD_D3;
         slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
-        esp_vfs_fat_sdmmc_mount_config_t cfg = {.format_if_mount_failed = true, .max_files = 6, .allocation_unit_size = 32 * 1024};
+        esp_vfs_fat_sdmmc_mount_config_t cfg = {.format_if_mount_failed = true, .max_files = 16, .allocation_unit_size = 32 * 1024};
         if (esp_vfs_fat_sdmmc_mount(MOUNT, &host, &slot, &cfg, &s_card) != ESP_OK) {
             s_card = NULL;
             return false;
@@ -93,6 +96,7 @@ const char *sd_card_name(void) { return s_card ? s_name : ""; }
 bool sd_mount(void) { return false; }
 void sd_unmount(void) {}
 bool sd_mounted(void) { return false; }
+bool sd_healthy(void) { return false; }
 int sd_info(uint64_t *total, uint64_t *free_bytes)
 {
     (void)total;

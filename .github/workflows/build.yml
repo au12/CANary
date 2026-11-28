@@ -37,6 +37,10 @@ jobs:
       - name: Test
         run: build-host/canary-tests
 
+      - name: Soak (60 simulated days)
+        if: matrix.os == 'ubuntu-latest'
+        run: build-host/canary-soak 60
+
       - name: Generated documentation is up to date
         if: matrix.os == 'ubuntu-latest'
         run: python3 tools/gen_checks_doc.py --check

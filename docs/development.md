@@ -48,6 +48,19 @@ build-host/canary-sim --scenario worn --days 14 --wear 2.5 --tz -300 \
     --glovebox http://localhost:8080 --vehicle 1
 ```
 
+## Soak test
+
+`canary-soak [days]` runs months of ordinary use in virtual time in a couple of minutes: daily
+drives, a restart every five days, Wi-Fi blips, days away from home, a server outage every
+eleven days, three days with the card nearly full, and the web page polled every hour. It fails
+if memory or open files keep growing, if saved settings are written more than a handful of
+times on a quiet day (flash wear), if the device log outgrows its rotation, or if any drive is
+left un-uploaded at the end. Run it after changes to trips, sync or the vehicle task:
+
+```
+build-host/canary-soak 120
+```
+
 ## Fuzzing
 
 `host/fuzz/` has libFuzzer harnesses for everything that reads outside input: expressions,

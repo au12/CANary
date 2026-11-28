@@ -50,7 +50,10 @@ typedef struct {
     char *err;
     size_t err_len;
     bool failed;
+    int depth; /* nesting: recursion on a small task stack, and the evaluator's fixed stack, both need a bound */
 } parser_t;
+
+#define MAX_DEPTH 24
 
 static void fail(parser_t *p, const char *msg, const char *detail)
 {
@@ -165,6 +168,11 @@ static void parse_primary(parser_t *p)
 
 static void parse_unary(parser_t *p)
 {
+    if (++p->depth > MAX_DEPTH) {
+        fail(p, "expression nested too deeply", NULL);
+        p->depth--;
+        return;
+    }
     ws(p);
     if (*p->s == '-') {
         p->s++;
@@ -177,6 +185,7 @@ static void parse_unary(parser_t *p)
     } else {
         parse_primary(p);
     }
+    p->depth--;
 }
 
 static void parse_mul(parser_t *p)
@@ -255,6 +264,18 @@ cn_expr *cn_expr_compile(const char *src, cn_expr_resolver resolve, void *ctx, c
     if (!p.failed && *p.s) fail(&p, "unexpected trailing text", p.s);
     if (p.failed || p.n == 0) {
         if (!p.failed) fail(&p, "empty expression", NULL);
+        free(p.code);
+        return NULL;
+    }
+    /* the evaluator works on a fixed stack of 32: refuse what would not fit rather than always giving NaN */
+    int sp = 0, deepest = 0;
+    for (int i = 0; i < p.n; i++) {
+        uint8_t op = p.code[i].op;
+        sp += op == OP_NUM || op == OP_VAR ? 1 : op == OP_NEG || op == OP_NOT || op == OP_ABS ? 0 : op == OP_IF ? -2 : -1;
+        if (sp > deepest) deepest = sp;
+    }
+    if (deepest > 32) {
+        fail(&p, "expression too complex", NULL);
         free(p.code);
         return NULL;
     }

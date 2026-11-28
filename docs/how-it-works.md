@@ -128,6 +128,19 @@ the device ever knew the time is dated once it does.
 
 Nothing is sent anywhere except the server you enter. There is no account and no telemetry.
 
+## Staying up
+
+CANary is meant to run for years without attention, so it watches itself. Each task notes when it
+last went round its loop; if the vehicle task stops for three minutes, or the network task for
+ten (not counting an upload that is still moving), the device writes the reason to its log,
+finishes the drive being recorded and restarts. The loop doing that watching is itself under the
+chip's hardware watchdog. It also restarts if internal memory runs low: at once when nearly gone,
+otherwise once the car is parked. An SD card that stops answering (pulled out, or failing) is let
+go and mounted again when it is back. Five crashes within a minute and a half of starting put it
+in recovery mode, which only offers Wi-Fi and the firmware update page; after 15 minutes without
+an update it tries a normal start again, so a weak battery that browns out while cranking cannot
+leave it stuck there. Settings and state are written to flash only when they change.
+
 ## Sleep
 
 Parked, CANary waits five minutes, finishes any upload, then turns off Wi-Fi, puts the board's

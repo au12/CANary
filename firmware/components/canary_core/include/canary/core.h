@@ -468,6 +468,8 @@ typedef struct {
     int64_t last_odo_sent_wall;
     int pending_trips;
     char server_profile_hash[12];
+    int64_t last_activity_ms; /* last request finished: lets a watchdog tell a long upload from a hung one */
+    int failures;             /* syncs failed in a row, for backing off */
 } cn_sync;
 
 typedef struct {
@@ -534,6 +536,7 @@ typedef struct cn_engine {
 
     int64_t boot_mono, last_ui_ms;
     bool reboot_requested, format_requested;
+    uint32_t state_sig; /* checksum of the last saved state, to skip writes that change nothing */
     uint32_t bus_tx, bus_rx, bus_err;
 
     /* internals */

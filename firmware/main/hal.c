@@ -6,6 +6,8 @@
  */
 #include "app.h"
 
+#include "esp_timer.h"
+
 #include "driver/gpio.h"
 #include "driver/uart.h"
 #include "esp_log.h"
@@ -141,8 +143,9 @@ static int chip_cmd(const char *cmd, char *out, size_t n, int timeout_ms)
     uart_flush_input(UART_NUM_1);
     if (cmd) uart_write_bytes(UART_NUM_1, cmd, strlen(cmd));
     size_t len = 0;
-    int64_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(timeout_ms);
-    while (xTaskGetTickCount() < deadline && len + 1 < n) {
+    /* microsecond timer, not the tick count: that wraps after 49.7 days of uptime */
+    int64_t deadline = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
+    while (esp_timer_get_time() < deadline && len + 1 < n) {
         int r = uart_read_bytes(UART_NUM_1, (uint8_t *)out + len, n - 1 - len, pdMS_TO_TICKS(20));
         if (r > 0) {
             len += (size_t)r;

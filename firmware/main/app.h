@@ -9,6 +9,7 @@
 extern cn_engine *g_engine;
 extern bool g_recovery;      /* started in recovery mode: Wi-Fi access point and firmware update only */
 extern char g_device_id[20]; /* canary-xxxxxx, from the MAC address */
+extern volatile bool g_ota_active; /* a firmware upload is being received */
 
 /* hal.c */
 void bsp_init(void);
@@ -26,6 +27,7 @@ void bsp_prepare_sleep(void);
 bool sd_mount(void);
 void sd_unmount(void);
 bool sd_mounted(void);
+bool sd_healthy(void); /* mounted and still answering (not pulled out) */
 int sd_info(uint64_t *total, uint64_t *free_bytes);
 bool sd_format(void);
 const char *sd_card_name(void);

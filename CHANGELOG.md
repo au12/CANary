@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.3
+
+Long-running stability: things that would only show up after weeks or months unattended.
+Install it in place of 0.1.2.
+
+- A timeout used on the way to sleep counted in a 32-bit tick that wraps after 49.7 days of
+  uptime; going to sleep in the second and a half before that point would have hung for good.
+  It now uses the 64-bit timer.
+- The device now watches itself: a stuck task, internal memory running low or an SD card that
+  stops answering leads to a logged, orderly restart or a fresh mount instead of a silent hang.
+  The watching loop is itself under the hardware watchdog.
+- Recovery mode reached after repeated crashes (a weak battery browning out while cranking can do
+  this) no longer lasts forever: after 15 minutes without a firmware update it starts normally.
+- Saved state is written to flash only when it changes: about a tenth as many writes.
+- A server that is down is retried after 1, 2, 4, 8, then every 15 minutes, not every minute.
+- Deeply nested JSON or expressions are refused instead of exhausting a task's stack.
+- More files can be open on the card at once (downloads and charts while recording).
+- New: `canary-soak`, months of simulated use in a few minutes (see docs/development.md).
+
 ## 0.1.2
 
 Fixes found by fuzzing (feeding the device and Glovebox millions of random and damaged inputs).

@@ -53,6 +53,7 @@ void cn_log(cn_engine *e, char level, const char *fmt, ...)
     fprintf(stderr, "[canary %c] %s\n", level, copy.text);
     const char *dir = e->pf.data_dir ? e->pf.data_dir(e->pf.ctx) : NULL;
     if (dir) {
+        lock(e); /* two tasks logging at once must not both rotate the file */
         char path[180];
         snprintf(path, sizeof(path), "%s/device.log", dir);
         FILE *f = fopen(path, "a");
@@ -69,6 +70,7 @@ void cn_log(cn_engine *e, char level, const char *fmt, ...)
                 rename(path, old);
             }
         }
+        unlock(e);
     }
 }
 
@@ -108,15 +110,21 @@ static void save_state(cn_engine *e)
     cn_jw_knum(&w, "odo_km", e->last_odo_km, 1);
     cn_jw_kint(&w, "odo_wall", e->last_odo_wall);
     cn_jw_knum(&w, "odo_sent_km", e->sync.last_odo_sent_km, 1);
-    cn_jw_kint(&w, "odo_sent_wall", e->sync.last_odo_sent_wall);
     cn_jw_kint(&w, "can_bitrate", e->can_bitrate);
     cn_jw_kbool(&w, "can_ext", e->can_ext);
     cn_jw_kint(&w, "boot_count", e->boot_count);
     cn_jw_kstr(&w, "vin", e->vin);
     cn_jw_kstr(&w, "profile", e->profile ? e->profile->id : "");
+    /* Flash wears with every write, and this runs every ten minutes: write only when something
+     * that matters changed. The time of the last odometer report changes with every sync, so it
+     * comes last and is left out of the comparison; it is saved along with the next real change. */
+    uint32_t sig = b.p ? cn_crc32(0, b.p, b.len) : 0;
+    cn_jw_kint(&w, "odo_sent_wall", e->sync.last_odo_sent_wall);
     cn_jw_end_obj(&w);
     char *s = cn_buf_take(&b);
-    if (s) e->pf.kv_save(e->pf.ctx, "state", s);
+    if (s && sig != e->state_sig) {
+        if (e->pf.kv_save(e->pf.ctx, "state", s) == 0) e->state_sig = sig;
+    }
     free(s);
     e->last_state_save_ms = now_ms(e);
 }
