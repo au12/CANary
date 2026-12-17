@@ -184,6 +184,49 @@ async function dtcDb() {
   return S.dtc;
 }
 
+/* The "What does this mean?" guide (knowledge/ in the repository), loaded once. */
+async function guideDb() {
+  if (!S.guide && window.CanaryGuide) {
+    try {
+      S.guide = CanaryGuide.load(await api('/guide.json' + (BUILD ? `?v=${BUILD}` : '')));
+    } catch (e) {
+      return null;
+    }
+  }
+  return S.guide || null;
+}
+
+/* What to check first for a check, from the guide, as HTML. */
+function guideCheck(id) {
+  if (!S.guide) return '';
+  const g = S.guide.check(id, (v, u) => val(v, u, 0));
+  if (!g || !g.first.length) return '';
+  return `<div><div class="causes-title">What to check first</div><ol class="steps">${g.first.map(x => `<li>${esc(x)}</li>`).join('')}</ol>${g.urgencyText ? `<p class="urgency u-${esc(g.urgency)}">${esc(g.urgencyText)}</p>` : ''}</div>`;
+}
+
+/* A reading explained in a dialog: what it is, what is normal, and what this engine run says. */
+async function explainReading(s) {
+  const g = await guideDb();
+  if (!g) return;
+  const fmt = (v, u) => val(v, u, s.dec);
+  const stats = s.min != null ? { min: s.min, max: s.max, avg: s.v != null ? s.v : (s.min + s.max) / 2 } : null;
+  const coolant = Live.byId && Live.byId.coolant_temp;
+  const ctx = coolant && coolant.v != null ? { warm: coolant.v >= 70 } : {};
+  const x = g.reading(s.id, { name: s.name, unit: s.unit }, stats, fmt, ctx);
+  if (x.verdictText === 'The usual range applies once the engine is warm, and it was not warm yet.') x.verdictText = 'The usual range applies once the engine is warm, and it is still warming up.';
+  if (x.verdictText) x.verdictText = x.verdictText.replace('On this drive', 'Since the engine started');
+  let d = $('#explain');
+  if (!d) {
+    d = document.createElement('dialog');
+    d.id = 'explain';
+    d.className = 'explain';
+    document.body.appendChild(d);
+    d.addEventListener('click', e => { if (e.target === d || e.target.closest('[data-close]')) d.close(); });
+  }
+  d.innerHTML = `<div class="explain-in"><header><h2>${esc(x.title)}</h2><button class="btn ghost" data-close aria-label="Close">${icon('x')}</button></header>${g.html(x)}</div>`;
+  d.showModal();
+}
+
 /* What a code means: exact text when it is a standard code, otherwise the system it belongs to. */
 function dtcText(db, code) {
   if (db.codes[code]) return { text: db.codes[code], exact: true };
@@ -373,8 +416,9 @@ function say(m) {
 function findingOpen(m, open) {
   const causes = (m.causes || []).length
     ? `<div><div class="causes-title">Common causes</div><ul class="causes">${m.causes.map(c => `<li>${esc(c)}</li>`).join('')}</ul></div>` : '';
-  const why = m.detail || causes
-    ? `<details class="why" data-why="${esc(m.id)}"${open ? ' open' : ''}><summary>${icon('chev')}What it means and common causes</summary>${m.detail ? `<p>${esc(m.detail)}</p>` : ''}${causes}</details>` : '';
+  const first = guideCheck(m.id);
+  const why = m.detail || causes || first
+    ? `<details class="why" data-why="${esc(m.id)}"${open ? ' open' : ''}><summary>${icon('chev')}What does this mean?</summary>${m.detail ? `<p>${esc(m.detail)}</p>` : ''}${causes}${first}</details>` : '';
   return `<article class="finding open">${lamp(m.status)}<h3>${esc(m.headline || m.title)}</h3>
     <div class="value">${m.value != null ? esc(val(m.value, m.unit, m.dec)) : ''}</div>
     <p class="say">${esc(say(m))}</p><div class="more">${gauge(m)}${why}</div></article>`;
@@ -392,7 +436,7 @@ const Health = {
     if (!S.st) return;
     let f, d, db;
     try {
-      [f, d, db] = await Promise.all([api('/api/findings'), api('/api/dtcs'), dtcDb()]);
+      [f, d, db] = await Promise.all([api('/api/findings'), api('/api/dtcs'), dtcDb(), guideDb()]);
     } catch (e) {
       return;
     }
@@ -510,7 +554,7 @@ view.addEventListener('toggle', e => {
 /* ───────── Live data ───────── */
 
 const GROUPS = [['engine', 'Engine'], ['boost', 'Boost'], ['fuel', 'Fuel'], ['ignition', 'Ignition'], ['valve timing', 'Valve timing'],
-  ['temperatures', 'Temperatures'], ['lubrication', 'Lubrication'], ['electrical', 'Electrical'], ['status', 'Status']];
+  ['temperatures', 'Temperatures'], ['lubrication', 'Lubrication'], ['transmission', 'Transmission'], ['electrical', 'Electrical'], ['status', 'Status']];
 
 function sparkPaths(hist) {
   const pts = hist.filter(x => x != null);
@@ -529,6 +573,7 @@ const Live = {
   all: false,
   shape: '',
   enter() {
+    guideDb();
     view.innerHTML = `<h1 class="page-title">Live data</h1>
       <p class="page-sub" id="lvSub"></p>
       <div class="toolbar"><input class="field" id="lvFind" type="search" placeholder="Find a reading" aria-label="Find a reading" value="${esc(this.filter)}">
@@ -557,6 +602,7 @@ const Live = {
 
     const q = this.filter;
     const list = d.signals.filter(s => (this.all || s.available) && (!q || s.name.toLowerCase().includes(q) || s.id.includes(q)));
+    this.byId = Object.fromEntries(list.map(s => [s.id, s]));
     const shape = d.profile + '|' + S.imperial + '|' + list.map(s => s.id + (s.available ? '' : '!')).join(',');
     if (shape !== this.shape) {
       this.shape = shape;
@@ -564,17 +610,34 @@ const Live = {
       const order = GROUPS.map(g => g[0]);
       const names = Object.fromEntries(GROUPS);
       const groups = {};
-      list.forEach(s => { const g = order.includes(s.group) ? s.group : 'other'; (groups[g] = groups[g] || []).push(s); });
+      // Readings imported by the hundred ("extended") go in one folded group of their own unless searched for.
+      const more = [];
+      list.forEach(s => {
+        if (s.extended && !q) { more.push(s); return; }
+        const g = order.includes(s.group) ? s.group : 'other';
+        (groups[g] = groups[g] || []).push(s);
+      });
+      const row = s => `<div class="sig${s.available ? '' : ' na'}" data-id="${esc(s.id)}">
+          <div class="name">${esc(s.name)}<span>${s.available ? esc(s.source) : 'Not reported by this car'}</span></div>
+          <svg class="spark" viewBox="0 0 150 34" preserveAspectRatio="none" aria-hidden="true"><path class="fillp"/><path class="ln"/></svg>
+          <div class="val"></div><button class="what-btn" data-explain="${esc(s.id)}" aria-label="What does ${esc(s.name)} mean?" title="What does this mean?">?</button></div>`;
       order.concat('other').forEach(g => {
         const rows = groups[g];
         if (!rows) return;
-        html += `<h2 class="group-title">${names[g] || 'Other'}</h2><div class="sheet">` + rows.map(s => `<div class="sig${s.available ? '' : ' na'}" data-id="${esc(s.id)}">
-          <div class="name">${esc(s.name)}<span>${s.available ? esc(s.source) : 'Not reported by this car'}</span></div>
-          <svg class="spark" viewBox="0 0 150 34" preserveAspectRatio="none" aria-hidden="true"><path class="fillp"/><path class="ln"/></svg>
-          <div class="val"></div></div>`).join('') + '</div>';
+        html += `<h2 class="group-title">${names[g] || 'Other'}</h2><div class="sheet">` + rows.map(row).join('') + '</div>';
       });
+      if (more.length) {
+        html += `<details class="more-readings"${this.moreOpen ? ' open' : ''}><summary><h2 class="group-title">${more.length} more ${plural(more.length, 'reading')} this car reports</h2></summary>
+          <p class="footnote">Recorded with every drive and asked for every minute or so. No check uses them yet; search finds them by name.</p><div class="sheet">${more.map(row).join('')}</div></details>`;
+      }
       if (!list.length) html = `<div class="sheet empty"><h3>Nothing matches</h3>${q ? 'Try a shorter word, or include the readings this car does not report.' : 'No readings yet. They appear once CANary has identified the car.'}</div>`;
       body.innerHTML = html;
+      body.onclick = e => {
+        const b = e.target.closest('[data-explain]');
+        if (b && this.byId[b.dataset.explain]) explainReading(this.byId[b.dataset.explain]);
+      };
+      const det = $('.more-readings', body);
+      if (det) det.addEventListener('toggle', () => { this.moreOpen = det.open; });
     }
     const rows = {};
     $$('.sig', body).forEach(r => { rows[r.dataset.id] = r; });
@@ -604,7 +667,7 @@ const Codes = {
     if (!S.st) return;
     let d, db;
     try {
-      [d, db] = await Promise.all([api('/api/dtcs'), dtcDb()]);
+      [d, db] = await Promise.all([api('/api/dtcs'), dtcDb(), guideDb()]);
     } catch (e) {
       return;
     }
@@ -623,8 +686,12 @@ const Codes = {
         const kind = c.kind === 'pending' ? ['Pending', 'adv', 'Seen once. It becomes a stored code if it happens again.']
           : c.kind === 'permanent' ? ['Permanent', '', 'Stays until the car has re-tested itself and passed.']
             : ['Stored', 'warn', 'Confirmed by the control unit.'];
+        const g = S.guide ? S.guide.code(c.code) : null;
+        const more = g && (g.causes.length || g.check.length)
+          ? `<details class="why"><summary>${icon('chev')}What does this mean?</summary>${g.causes.length ? `<div><div class="causes-title">Likely causes, most common first</div><ul class="causes">${g.causes.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}${g.check.length ? `<div><div class="causes-title">What to check first</div><ol class="steps">${g.check.map(x => `<li>${esc(x)}</li>`).join('')}</ol></div>` : ''}${g.urgencyText ? `<p class="urgency u-${esc(g.urgency)}">${esc(g.urgencyText)}</p>` : ''}</details>`
+          : g && g.fallback && !t.exact ? `<p class="footnote">${esc(g.fallback)}</p>` : '';
         return `<div class="code">${lamp(c.kind === 'pending' ? 'advisory' : c.kind === 'permanent' ? 'nodata' : 'warning')}<div class="id">${esc(c.code)}</div>
-          <div class="what">${esc(t.text)}${codeNote(db, c, kind[2])}</div>${pill(kind[0], kind[1])}</div>`;
+          <div class="what">${esc(t.text)}${codeNote(db, c, kind[2])}${more}</div>${pill(kind[0], kind[1])}</div>`;
       }).join('') + '</div>';
     } else if (d.read_at) {
       html += `<div class="sheet empty" style="margin-top:14px"><h3>No trouble codes</h3>None of the ${mods} control ${plural(mods, 'unit')} CANary asked has a fault stored.</div>`;
@@ -1307,6 +1374,8 @@ const PAGES = { health: Health, live: Live, codes: Codes, trips: Trips, device: 
 let page = null, pageTimer = null;
 
 function route() {
+  const explain = document.getElementById('explain');
+  if (explain && explain.open) explain.close();
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   const name = PAGES[parts[0]] ? parts[0] : 'health';
   const next = name === 'trips' && parts[1] ? Trip : PAGES[name];

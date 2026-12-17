@@ -28,6 +28,9 @@ Most engine problems show up in the data long before a warning light does: boost
 - **Health checks while you drive.** Each check watches one thing under the conditions where it means something (boost only under hard acceleration, fuel trim only on a warm engine) and needs enough of those conditions before it gives a verdict. Findings are ordered by severity, and each one shows where the reading sits against its limits, what it means and the usual causes.
 - **Trouble codes from every control unit** the car's profile covers, not only the engine: stored, pending and permanent, with a plain description.
 - **Live data.** Every reading the car reports, grouped, with a short history beside each.
+- **"What does this mean?"** Tap **?** beside any reading for what it measures, what is normal, how
+  your car compares, the likely causes and what to check first. It works offline. See
+  [knowledge/README.md](knowledge/README.md).
 - **Every drive recorded** to the SD card: all readings, as fast as the car answers. Open a drive on the device to chart any of them.
 - **Glovebox keeps the long view.** Whenever the car is back on your Wi-Fi the device sends the odometer reading and uploads the drives recorded since last time. Glovebox analyses them again itself and builds a weekly report with trends. A week after a drive is safely uploaded, the device frees the space.
 - **Its own web page, no app and no cloud.** Open `http://canary.local` from a phone or a computer. Nothing leaves your network.

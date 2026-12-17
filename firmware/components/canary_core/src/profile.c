@@ -383,6 +383,7 @@ static bool build(cn_profile *p, const cJSON *doc, char *err, size_t err_len)
         s->rate = (uint8_t)lookup(k_rates, CN_RATE__N, jstr(it, "rate"), CN_RATE_MED);
         s->dec = (uint8_t)cn_clamp_int(jnum(it, "dec", 1), 0, 6); /* the page rounds with it */
         s->log = jbool(it, "log", true);
+        s->extended = jstr(it, "tier") && !strcmp(jstr(it, "tier"), "extended");
         s->active = -1;
         const cJSON *lo = cJSON_GetObjectItemCaseSensitive(it, "min"), *hi = cJSON_GetObjectItemCaseSensitive(it, "max");
         if (cJSON_IsNumber(lo) || cJSON_IsNumber(hi)) {

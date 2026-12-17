@@ -2,20 +2,22 @@
   "schema": 1,
   "id": "bmw-435i-f3x",
   "name": "BMW 335i / 435i (F30, F32, F36; N55)",
-  "description": "F-series 335i and 435i with the N55 engine, including xDrive and Gran Coupe. The VIN patterns are taken from VIN decoders and are not all confirmed; choose this profile by hand under Device > Vehicle if yours is not recognised.",
+  "description": "F-series 335i and 435i with the N55 engine, including xDrive and Gran Coupe. WBA4B3C is confirmed (a 2016 435i xDrive Gran Coupe); the other VIN patterns come from VIN decoders and are not. Choose this profile by hand under Device > Vehicle if yours is not recognised.",
   "extends": [
     "bmw-n55"
   ],
   "match": {
     "vin": [
+      "WBA4B3C*",
+      "WBA4B1C*",
+      "WBA4B3*",
+      "WBA4B1*",
       "WBA3A9*",
       "WBA3B9*",
       "WBA3R1*",
       "WBA3R5*",
       "WBA3T3*",
-      "WBA3T7*",
-      "WBA4B1*",
-      "WBA4B3*"
+      "WBA3T7*"
     ],
     "priority": 20
   }

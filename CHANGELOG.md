@@ -7,6 +7,14 @@
   cluster's odometer, trouble codes from nine control units and six checks (ignition timing
   cylinder to cylinder, misfires, valve timing, low-side fuel pressure, oil pressure,
   transmission temperature). Tested against a simulated car only.
+- **"What does this mean?"** A **?** beside every reading on the Live page explains it: what it
+  measures, what is normal, how this engine run compares, the likely causes with the most common
+  first, and what to check first. Findings and trouble codes gain the same "what to check first"
+  and how soon. The guide covers 103 readings, every check and the common trouble codes; it works
+  offline and lives in `knowledge/`.
+- **The hundreds of imported readings are folded away** on the Live page in one group, and found
+  by searching.
+- **The simulator can be a BMW:** `canary-sim --scenario bmw`.
 - **Readings by the hundred.** `tools/obdb_import.py` imports a whole model's readings from the
   OBDb community database as a profile layer. A profile can now hold 1,200 readings.
 - **The Tiguan has about 500 more readings:** the eight-speed automatic (torque converter slip,

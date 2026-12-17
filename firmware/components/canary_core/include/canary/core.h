@@ -271,6 +271,7 @@ typedef struct {
     uint8_t rate, dec, nsrc;
     int8_t active; /* selected source, -1 none yet */
     bool log;
+    bool extended; /* "tier": "extended": recorded and shown, used by no check */
     bool has_range;
     double lo, hi; /* plausibility range; outside is discarded */
     cn_source src[CN_MAX_SRC];

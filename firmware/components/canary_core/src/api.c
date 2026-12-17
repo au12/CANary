@@ -202,6 +202,7 @@ static void api_signals(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
         cn_jw_kstr(&w, "name", s->name);
         cn_jw_kstr(&w, "unit", s->unit);
         cn_jw_kstr(&w, "group", s->group);
+        if (s->extended) cn_jw_kbool(&w, "extended", true);
         cn_jw_kint(&w, "dec", s->dec);
         cn_jw_kstr(&w, "rate", cn_rate_name(s->rate));
         cn_jw_kstr(&w, "source", src_text(e, s, src, sizeof(src)));

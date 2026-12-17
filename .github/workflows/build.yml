@@ -45,6 +45,10 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: python3 tools/gen_checks_doc.py --check
 
+      - name: The guide is built and its copies are current
+        if: matrix.os == 'ubuntu-latest'
+        run: python3 knowledge/build_guide.py --check && node knowledge/test_guide.js
+
       - name: Simulator serves the interface after two simulated days
         if: matrix.os == 'ubuntu-latest'
         run: |

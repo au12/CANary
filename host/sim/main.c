@@ -1,6 +1,6 @@
 /* Desktop simulator: the real CANary core, the real web UI and a modelled car.
  *
- *   canary-sim [--port 8088] [--speed 1] [--scenario healthy|worn|generic]
+ *   canary-sim [--port 8088] [--speed 1] [--scenario healthy|worn|generic|bmw]
  *              [--state DIR] [--profiles DIR] [--web DIR] [--minutes 12]
  *              [--wifi home|always|never] [--fast-forward SECONDS]
  *              [--days N] [--tz MINUTES] [--wear PERCENT_PER_DAY]
@@ -99,6 +99,11 @@ int main(int argc, char **argv)
         cfg.knock_cyl3 = 4.2;
         cfg.pending_dtcs = "P0299";
         cfg.abs_dtcs = "C10B8";
+    } else if (!strcmp(scenario, "bmw")) {
+        cfg.bmw = true;
+        cfg.vin = "WBA4B3C50GG123456";
+        cfg.odometer_km = 139500;
+        cfg.knock_cyl3 = 3.5;
     } else if (!strcmp(scenario, "generic")) {
         cfg.ext_ids = true;
         cfg.no_uds = true;
