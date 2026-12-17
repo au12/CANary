@@ -774,6 +774,68 @@ const Codes = {
   },
 };
 
+/* ───────── Checking a car before buying it ───────── */
+
+const UsedCar = {
+  every: 5000,
+  enter() {
+    view.innerHTML = `<h1 class="page-title">Check a car</h1>
+      <p class="page-sub">Plug CANary into a car you are thinking of buying and switch the ignition on (engine running is better). This page gathers what the car says about itself and points out what is worth asking about. It only reads.</p>
+      <div id="ucBody"></div>`;
+    this.tick();
+  },
+  async tick() {
+    if (!S.st) return;
+    let sig, d, t;
+    try {
+      [sig, d, t] = await Promise.all([api('/api/signals'), api('/api/dtcs'), api('/api/selftests').catch(() => null)]);
+    } catch (e) {
+      return;
+    }
+    const el = $('#ucBody');
+    if (!el) return;
+    const by = Object.fromEntries(sig.signals.map(s => [s.id, s]));
+    const num = id => (by[id] && by[id].v != null && isFinite(by[id].v) ? by[id].v : null);
+    const show = id => by[id] && num(id) != null ? val(num(id), by[id].unit, by[id].dec) : null;
+    const st = S.st, vs = st.vehicle.state;
+    const flags = [], fine = [];
+    if (vs !== 'running' && vs !== 'ignition_on') flags.push(['nodata', 'The car is off', 'Switch the ignition on. With the engine running, more is read.']);
+    const perm = d.codes.filter(c => c.kind === 'permanent'), stored = d.codes.filter(c => c.kind === 'stored'), pend = d.codes.filter(c => c.kind === 'pending');
+    if (d.mil) flags.push(['warning', 'The check engine light is on', 'The engine computer has confirmed a fault. Ask what it is and whether it was looked at.']);
+    if (num('mil_dist') > 0) flags.push(['advisory', `Driven ${show('mil_dist')} with the check engine light on`, 'Since the light last came on.']);
+    if (perm.length) flags.push(['warning', `${perm.length} permanent ${plural(perm.length, 'code')}: ${perm.map(c => c.code).join(', ')}`, 'A permanent code stays after codes are cleared, until the car has re-tested itself and passed. Clearing codes does not hide it.']);
+    if (stored.length) flags.push(['warning', `${stored.length} stored ${plural(stored.length, 'code')}: ${stored.map(c => c.code).join(', ')}`, 'See Trouble codes for what each one means.']);
+    if (pend.length) flags.push(['advisory', `${pend.length} pending ${plural(pend.length, 'code')}: ${pend.map(c => c.code).join(', ')}`, 'Seen once; it becomes a stored code if it happens again.']);
+    const clr = num('clr_dist'), warm = num('warmups');
+    if (clr != null && (clr < 160 || (warm != null && warm < 10))) {
+      flags.push(['warning', `Codes were cleared recently: ${show('clr_dist')} ago${warm != null ? `, ${warm} warm-ups` : ''}`,
+        'Clearing codes (or disconnecting the battery) turns the light off and restarts the car\'s self-tests, so a fault can be present without a code for a while. Ask why they were cleared; an inspection station would see the self-tests as not ready.']);
+    } else if (clr != null) {
+      fine.push(`Codes last cleared ${show('clr_dist')} ago${warm != null ? ` (${warm} warm-ups)` : ''}: long enough for the self-tests to have run.`);
+    }
+    if (t && t.tests && t.tests.length) {
+      const failed = t.tests.filter(x => !x.passed);
+      if (failed.length) flags.push(['warning', `${failed.length} of the car's own self-tests failed`, failed.map(x => x.name).join(', ')]);
+      else fine.push(`All ${t.tests.length} of the car's own self-tests passed.`);
+    }
+    const rest = t && t.battery ? t.battery.rest_v : null;
+    if (rest != null && isFinite(rest) && rest < 12.3) flags.push(['advisory', `Battery at rest ${num(rest, 2)} V`, 'A healthy battery rests at 12.5 V or more.']);
+    if (!d.codes.length && d.read_at) fine.push(`No trouble codes in the ${d.modules.length} control ${plural(d.modules.length, 'unit')} CANary asked.`);
+    if (!d.mil && d.read_at) fine.push('The check engine light is off.');
+    const odo = st.odometer_km != null ? dist(st.odometer_km) : null;
+    let html = `<div class="sheet"><dl class="kv">
+      <dt>VIN</dt><dd>${st.vehicle.vin ? esc(st.vehicle.vin) : 'Not read (some cars only give it with the ignition on)'}</dd>
+      <dt>Odometer</dt><dd>${odo ? esc(odo) + ' <span class="muted">from the instrument cluster; compare it with the dash and the service records</span>' : 'Not read yet'}</dd>
+      <dt>Battery</dt><dd>${st.battery_v != null ? num(st.battery_v, 2) + ' V' : 'Not measured'}</dd></dl></div>`;
+    html += `<h2 class="group-title">${flags.filter(f => f[0] !== 'nodata').length ? 'Worth asking about' : 'Nothing that stands out'}</h2><div class="sheet">` +
+      (flags.length ? flags.map(f => `<article class="finding open">${lamp(f[0])}<h3>${esc(f[1])}</h3><p class="say">${esc(f[2])}</p></article>`).join('')
+        : '<div class="sheet empty"><h3>No red flags</h3>Nothing CANary can read suggests a hidden problem. A test drive and an inspection still matter.</div>') + '</div>';
+    if (fine.length) html += `<h2 class="group-title">Looks fine</h2><div class="sheet"><ul class="causes">${fine.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`;
+    html += '<p class="footnote">Mileage tampering can\'t always be seen from the OBD port. A car that was clear of codes days ago tells you less than one driven for months since.</p>';
+    setHTML(el, html);
+  },
+};
+
 /* ───────── Trips ───────── */
 
 function uploadPill(t, st) {
@@ -1505,7 +1567,7 @@ view.addEventListener('click', async e => {
 
 /* ───────── router ───────── */
 
-const PAGES = { health: Health, live: Live, codes: Codes, trips: Trips, device: Device };
+const PAGES = { health: Health, live: Live, codes: Codes, trips: Trips, device: Device, usedcar: UsedCar };
 let page = null, pageTimer = null;
 
 function route() {

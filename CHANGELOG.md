@@ -6,6 +6,9 @@
 - **Mark this moment.** A button on the Live page (and in the phone apps) puts a marker in the drive
   being recorded, with an optional note, so the moment the car did something odd is easy to find on
   the drive's charts in Glovebox. `POST /api/mark`.
+- **Check a car.** A page for looking over a car before buying it (linked from Health): VIN, odometer,
+  check engine light, stored, pending and permanent codes, codes cleared recently (distance and
+  warm-ups since), failed self-tests and the battery, with what is worth asking the seller about.
 - **Fill-up detection.** When a drive starts with the tank 15 points or more fuller than the last one
   ended, the drive records a `fillup` event; Glovebox offers to add the fuel record.
 
