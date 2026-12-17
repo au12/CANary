@@ -35,6 +35,12 @@ a switch.
 `canary/device.log`, and optional extra vehicle profiles are read from `canary/profiles/`.
 The card is never formatted without being asked.
 
+**Without a card**, the same `canary/` folder lives in the flash's 6 MB `storage` partition
+(wear-levelled FAT, mounted at `/flash`), formatted the first time CANary uses it. It holds a few
+hours of driving: raw logs are removed as soon as they are uploaded and a quarter is kept free. The
+choice is made at start-up, so a card put in later is used after a restart and a drive is never
+split between the two.
+
 ## Other ESP32-S3 boards
 
 Any ESP32-S3 board with a 3.3 V CAN transceiver (SN65HVD230, TJA1051 and the like) wired to

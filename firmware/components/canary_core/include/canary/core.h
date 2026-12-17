@@ -129,6 +129,8 @@ typedef struct cn_platform {
     /* bulk storage (SD card). data_dir may be NULL when no card is mounted. */
     const char *(*data_dir)(void *ctx);
     int (*storage_info)(void *ctx, uint64_t *total, uint64_t *free_bytes);
+    /* optional: "sd" (the default) or "internal" when drives go to the device's own flash */
+    const char *(*storage_kind)(void *ctx);
     uint32_t (*random32)(void *ctx);
     /* Optional: an adapter that does ISO-TP itself (an ELM327 in the phone app). When set, requests go
      * here instead of being framed on can_send/can_recv; the read-only check runs first either way.

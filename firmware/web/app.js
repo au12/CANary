@@ -800,9 +800,11 @@ const Trips = {
     if (!el) return;
     const st = S.st;
     $('#trSub').textContent = !st.storage.present
-      ? 'No SD card found. Drives are still checked, but nothing is recorded until a card is inserted.'
+      ? 'No storage found. Drives are still checked, but nothing is recorded.'
       : !st.storage.logging ? 'Recording is switched off in the device settings.'
-        : `Every drive is recorded to the SD card. Raw data is removed ${d.retention_days} ${plural(d.retention_days, 'day')} after Glovebox has received it; the summary stays.`;
+        : st.storage.kind === 'internal'
+          ? 'No SD card, so drives are kept in CANary\'s own storage, which holds a few hours of driving. Raw data is removed as soon as Glovebox has received it; the summary stays.'
+          : `Every drive is recorded to the SD card. Raw data is removed ${d.retention_days} ${plural(d.retention_days, 'day')} after Glovebox has received it; the summary stays.`;
     let html = '';
     if (st.trip.active) {
       html += `<div class="sheet"><a class="trip" href="#/trips/${encodeURIComponent(st.trip.id)}">${`<span class="lamp rec" role="img" aria-label="Recording"><i></i></span>`}
@@ -1158,8 +1160,9 @@ const Device = {
     set('dvPowerState', `${lamp(p.can_sleep ? 'nodata' : 'ok')}<div><b>${p.can_sleep ? 'Going to sleep' : 'Awake'}</b><span>${esc(WHY_AWAKE[p.why] || p.why)}. Battery ${st.battery_v != null ? num(st.battery_v, 2) + ' V' : 'not measured'}.</span></div>`);
     const sd = st.storage;
     const used = sd.total - sd.free;
+    const internal = sd.kind === 'internal';
     set('dvCard', sd.present
-      ? `<div class="state">${lamp('ok')}<div><b>${bytes(sd.total)} card, ${bytes(sd.free)} free</b><span>${st.trip.count} ${plural(st.trip.count, 'drive')} on the card${st.trip.active ? ', one being recorded now' : ''}.</span></div></div>
+      ? `<div class="state">${lamp(internal ? 'advisory' : 'ok')}<div><b>${internal ? `No SD card: ${bytes(sd.free)} free in CANary's own storage` : `${bytes(sd.total)} card, ${bytes(sd.free)} free`}</b><span>${st.trip.count} ${plural(st.trip.count, 'drive')} kept${st.trip.active ? ', one being recorded now' : ''}.${internal ? ' Enough for a few hours of driving until Glovebox has them. For longer trips away from Wi-Fi and the phone, insert a FAT32 card and restart CANary.' : ''}</span></div></div>
          <div class="meter" role="img" aria-label="${Math.round(100 * used / Math.max(sd.total, 1))}% used"><i style="width:${Math.max(1, Math.round(100 * used / Math.max(sd.total, 1)))}%"></i></div>`
       : `<div class="state">${lamp('warning')}<div><b>No SD card found</b><span>Insert a card formatted as FAT32, or insert any card and format it here. Without one, drives are checked but not recorded.</span></div></div>`);
     set('dvClock', `${st.device.time_set ? esc(new Date(st.device.time * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })) : 'Not set yet. It is set from Glovebox or this browser.'}`);
@@ -1244,9 +1247,9 @@ const Device = {
     const l = S.cfg.log;
     return `<div class="section"><div id="dvCard"></div>
       <form class="form" data-form="storage">
-        <label class="check"><input type="checkbox" name="enabled"${l.enabled ? ' checked' : ''}>Record every drive to the SD card</label>
+        <label class="check"><input type="checkbox" name="enabled"${l.enabled ? ' checked' : ''}>Record every drive</label>
         <label>Keep raw data after upload<input class="field" name="retention_days" type="number" min="1" max="365" value="${l.retention_days}"><small>Days. After that only the summary of each drive stays on the card; Glovebox keeps the full recording.</small></label>
-        <div class="actions"><button class="btn primary">Save</button><button class="btn danger" type="button" data-act="format">Erase the card</button></div>
+        <div class="actions"><button class="btn primary">Save</button><button class="btn danger" type="button" data-act="format">${S.st && S.st.storage.kind === 'internal' ? 'Erase the storage' : 'Erase the card'}</button></div>
         <div id="dvFormat"></div>
       </form></div>`;
   },
@@ -1454,7 +1457,7 @@ view.addEventListener('click', async e => {
     } else if (act === 'password-clear') {
       if (await saveConfig({ ui_password: '' }, 'Password removed')) Device.draw('system');
     } else if (act === 'format') {
-      $('#dvFormat').innerHTML = `<div class="out">This erases every recorded drive on the card, uploaded or not. <span class="actions" style="display:inline-flex;margin-left:8px"><button class="btn small danger" type="button" data-act="format-yes">Erase everything</button><button class="btn small" type="button" data-act="format-no">Keep it</button></span></div>`;
+      $('#dvFormat').innerHTML = `<div class="out">This erases every recorded drive kept on CANary, uploaded or not. <span class="actions" style="display:inline-flex;margin-left:8px"><button class="btn small danger" type="button" data-act="format-yes">Erase everything</button><button class="btn small" type="button" data-act="format-no">Keep it</button></span></div>`;
     } else if (act === 'format-no') {
       $('#dvFormat').innerHTML = '';
     } else if (act === 'format-yes') {

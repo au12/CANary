@@ -545,6 +545,12 @@ static cn_signal *sig(cn_engine *e, const char *id)
     return i < 0 ? NULL : &e->profile->signals[i];
 }
 
+static const char *kind_internal(void *ctx)
+{
+    (void)ctx;
+    return "internal";
+}
+
 static void test_healthy_drive(void)
 {
     g_test = "healthy drive";
@@ -651,6 +657,20 @@ static void test_healthy_drive(void)
     free(path);
     path = cn_trip_path(r.e, r.e->trips[0].id, "json");
     CHECK(access(path, F_OK) == 0);
+    free(path);
+
+    /* in the device's own flash (no card), raw data goes as soon as Glovebox has it */
+    path = cn_trip_path(r.e, r.e->trips[0].id, "cnl");
+    FILE *f = fopen(path, "w");
+    if (f) { fputs("#CNL 1\n", f); fclose(f); }
+    r.e->trips[0].raw_deleted = false;
+    r.e->trips[0].uploaded_at = r.e->pf.wall_s(r.e->pf.ctx) - 5;
+    cn_trips_retention(r.e);
+    CHECK(access(path, F_OK) == 0); /* on a card it waits retention_days */
+    r.e->pf.storage_kind = kind_internal;
+    cn_trips_retention(r.e);
+    CHECK(access(path, F_OK) != 0 && r.e->trips[0].raw_deleted);
+    r.e->pf.storage_kind = NULL;
     free(path);
     rig_stop(&r);
 }

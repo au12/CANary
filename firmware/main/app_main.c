@@ -182,11 +182,11 @@ static void housekeeping_task(void *arg)
             g_engine->pf.lock(g_engine->pf.ctx);
             if (g_engine->trip.active) cn_trip_end(g_engine, "SD card formatted");
             esp_task_wdt_delete(NULL); /* formatting a large card takes longer than the watchdog allows */
-            bool ok = sd_format();
+            bool ok = store_format();
             esp_task_wdt_add(NULL);
             g_engine->pf.unlock(g_engine->pf.ctx);
             cn_trips_scan(g_engine);
-            cn_log(g_engine, ok ? 'i' : 'e', ok ? "SD card formatted" : "SD card format failed");
+            cn_log(g_engine, ok ? 'i' : 'e', ok ? "Storage erased" : "Erasing the storage failed");
         }
         if (sd_mounted() && (up % 30) == 0 && !sd_healthy()) {
             /* Pulled out, or failing: let go of it cleanly so a card put back in is mounted fresh,
@@ -199,10 +199,12 @@ static void housekeeping_task(void *arg)
             sd_unmount();
             g_engine->pf.unlock(g_engine->pf.ctx);
             cn_log(g_engine, 'w', "SD card removed or not answering; recording stopped until it is back");
-        } else if (!sd_mounted() && (up % 30) == 0 && sd_mount()) {
+        } else if (!sd_mounted() && !flash_mounted() && (up % 30) == 0 && sd_mount()) {
             cn_trips_scan(g_engine);
             cn_log(g_engine, 'i', "SD card inserted");
         }
+        /* Started without a card, so drives are on the internal flash: a card put in now is used
+           after the next restart, so a drive is never split between the two. */
         char why[48];
         if (cn_power_can_sleep(g_engine, why, sizeof(why)) && !pressed) {
             if (++sleepy >= 4) sleep_until_engine_start(why);
@@ -260,7 +262,7 @@ void app_main(void)
         return;
     }
 
-    sd_mount();
+    if (!sd_mount()) flash_mount();
     bsp_chip_init();
 
     cn_platform pf;
@@ -278,7 +280,8 @@ void app_main(void)
     esp_reset_reason_t rr = esp_reset_reason();
     if (rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT || rr == ESP_RST_BROWNOUT)
         cn_log(g_engine, 'e', "Previous run ended abnormally (reset reason %d)", (int)rr);
-    if (!sd_mounted()) cn_log(g_engine, 'w', "No SD card: trips are analysed but not recorded");
+    if (!sd_mounted()) cn_log(g_engine, 'i', flash_mounted() ? "No SD card: drives are kept in the device's own storage until they are uploaded"
+                                                              : "No SD card: trips are analysed but not recorded");
     if (bsp_chip_version()[0]) cn_log(g_engine, 'i', "OBD chip %s (idle; CANary uses the direct CAN connection)", bsp_chip_version());
 
     /* A freshly installed image is confirmed once it has got this far (matters with rollback-enabled bootloaders). */

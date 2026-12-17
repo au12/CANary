@@ -31,6 +31,13 @@ bool sd_healthy(void); /* mounted and still answering (not pulled out) */
 int sd_info(uint64_t *total, uint64_t *free_bytes);
 bool sd_format(void);
 const char *sd_card_name(void);
+/* the device's own flash, used for drives when no card was in at start-up */
+bool flash_mount(void);
+bool flash_mounted(void);
+const char *store_dir(void); /* where drives go: the card, the flash, or NULL */
+int store_info(uint64_t *total, uint64_t *free_bytes);
+const char *store_kind(void);
+bool store_format(void);
 
 /* plat.c */
 void plat_fill(cn_platform *pf);

@@ -87,7 +87,7 @@ A car is described by a profile: a JSON file that lists what to ask for, how to 
 ## What you need
 
 - A MeatPi WiCAN Pro (the OBD-II adapter behind the open [wican-fw](https://github.com/meatpiHQ/wican-fw) project). The older WiCAN with the ESP32-C3 is not supported: it has neither the memory nor the SD card slot.
-- A microSD card. Any size from 4 GB; a 32 GB card holds years of driving. Without one the checks still run, but nothing is recorded and nothing can be uploaded.
+- A microSD card, recommended. Any size from 4 GB; a 32 GB card holds years of driving. Without one, CANary keeps drives in its own 6 MB of flash (a few hours of driving) until Glovebox has them.
 - Wi-Fi that reaches where the car is parked, if you want the Glovebox side.
 
 There is also an experimental build for a bare ESP32-S3 board with a CAN transceiver. See [docs/hardware.md](docs/hardware.md).

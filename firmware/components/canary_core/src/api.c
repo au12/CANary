@@ -162,6 +162,7 @@ static void api_status(cn_engine *e, cn_api_resp *r)
     cn_jw_key(&w, "storage");
     cn_jw_obj(&w);
     cn_jw_kbool(&w, "present", storage);
+    cn_jw_kstr(&w, "kind", storage && e->pf.storage_kind ? e->pf.storage_kind(e->pf.ctx) : "sd");
     cn_jw_kint(&w, "total", (long long)total);
     cn_jw_kint(&w, "free", (long long)freeb);
     cn_jw_kbool(&w, "logging", e->cfg.log_enabled);

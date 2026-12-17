@@ -176,8 +176,9 @@ static int p_kv_save(void *ctx, const char *key, const char *val)
 static void p_lock(void *ctx) { xSemaphoreTakeRecursive(s_lock, portMAX_DELAY); }
 static void p_unlock(void *ctx) { xSemaphoreGiveRecursive(s_lock); }
 
-static const char *p_data_dir(void *ctx) { return sd_mounted() ? "/sdcard/canary" : NULL; }
-static int p_storage_info(void *ctx, uint64_t *total, uint64_t *free_bytes) { return sd_info(total, free_bytes); }
+static const char *p_data_dir(void *ctx) { return store_dir(); }
+static int p_storage_info(void *ctx, uint64_t *total, uint64_t *free_bytes) { return store_info(total, free_bytes); }
+static const char *p_storage_kind(void *ctx) { return store_kind(); }
 static uint32_t p_random(void *ctx) { return esp_random(); }
 
 /* ───────────── HTTP client ───────────── */
@@ -262,5 +263,5 @@ void plat_fill(cn_platform *pf)
     *pf = (cn_platform){.mono_ms = p_mono, .wall_s = p_wall, .set_wall_s = p_set_wall, .delay_ms = p_delay, .can_open = p_can_open,
                         .can_close = p_can_close, .can_send = p_can_send, .can_recv = p_can_recv, .vbat = p_vbat, .http = p_http,
                         .kv_load = p_kv_load, .kv_save = p_kv_save, .lock = p_lock, .unlock = p_unlock, .data_dir = p_data_dir,
-                        .storage_info = p_storage_info, .random32 = p_random};
+                        .storage_info = p_storage_info, .storage_kind = p_storage_kind, .random32 = p_random};
 }

@@ -8,9 +8,10 @@ goes back on the same way. Settings of the two do not touch each other.
 
 - **A WiCAN Pro** plugged into the car's OBD-II port. It is powered by the car and cannot be
   powered over USB-C alone.
-- **A microSD card** in the device's slot, formatted FAT32. A card formatted exFAT (most cards
-  larger than 32 GB come that way) is not readable until it has been formatted once from
-  **Device > Storage**. Without a card the checks run but nothing is recorded.
+- **A microSD card** (optional, recommended) in the device's slot, formatted FAT32. A card
+  formatted exFAT (most cards larger than 32 GB come that way) is not readable until it has been
+  formatted once from **Device > Storage**. Without a card CANary keeps drives in its own 6 MB of
+  flash, a few hours of driving, and removes each one as soon as Glovebox has it.
 - **The firmware file** `canary-wican-pro-<version>.bin` from the
   [releases page](https://github.com/au12/CANary/releases).
 

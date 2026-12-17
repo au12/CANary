@@ -8,6 +8,9 @@
   go to Glovebox through the phone. Pairing uses a 6-digit code from **Device > Phone app**, which
   Glovebox hands to the owner's phone by itself once CANary has checked in over Wi-Fi. See
   [docs/phone-link.md](docs/phone-link.md).
+- **The SD card is optional.** Without one, drives are kept in the WiCAN Pro's own 6 MB of flash
+  (a few hours of driving) and removed as soon as Glovebox has them. A card is still recommended for
+  long trips away from Wi-Fi and the phone.
 - **Clearing trouble codes, from the phone app only.** The one thing CANary will ever send that
   changes the car: OBD service 04, only from the Glovebox app, only with the ignition on and the
   engine off, and only after a confirmation on the Codes page. It is refused from the device's own

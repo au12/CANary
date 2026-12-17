@@ -1,9 +1,12 @@
-/* SD card: FAT over 4-bit SDMMC. Trip logs and the device log live in /sdcard/canary.
+/* Where drives are kept. An SD card (FAT over 4-bit SDMMC, /sdcard/canary) when one is in at start-up;
+ * otherwise the 6 MB "storage" partition of the device's own flash (wear-levelled FAT, /flash/canary),
+ * which holds a few drives until they are uploaded. Without a card, CANary still records.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "app.h"
 
 #include "esp_log.h"
 #include "esp_vfs_fat.h"
+#include "wear_levelling.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -106,3 +109,54 @@ int sd_info(uint64_t *total, uint64_t *free_bytes)
 bool sd_format(void) { return false; }
 const char *sd_card_name(void) { return ""; }
 #endif
+
+/* ───────── the device's own flash, when there is no card ───────── */
+
+#define FLASH_MOUNT "/flash"
+static wl_handle_t s_wl = WL_INVALID_HANDLE;
+
+bool flash_mount(void)
+{
+    if (s_wl != WL_INVALID_HANDLE) return true;
+    /* The partition is CANary's own (the stock firmware's files, if any, are not needed by CANary;
+       putting stock back rewrites what it needs). Formatted the first time it doesn't mount. */
+    esp_vfs_fat_mount_config_t cfg = {.format_if_mount_failed = true, .max_files = 12, .allocation_unit_size = 4096};
+    if (esp_vfs_fat_spiflash_mount_rw_wl(FLASH_MOUNT, "storage", &cfg, &s_wl) != ESP_OK) {
+        s_wl = WL_INVALID_HANDLE;
+        ESP_LOGW("flash", "internal storage did not mount");
+        return false;
+    }
+    mkdir(FLASH_MOUNT "/canary", 0775);
+    return true;
+}
+
+bool flash_mounted(void) { return s_wl != WL_INVALID_HANDLE; }
+
+static bool flash_format(void)
+{
+    if (esp_vfs_fat_spiflash_format_rw_wl(FLASH_MOUNT, "storage") != ESP_OK) return false;
+    mkdir(FLASH_MOUNT "/canary", 0775);
+    return true;
+}
+
+const char *store_dir(void)
+{
+    if (sd_mounted()) return "/sdcard/canary";
+    if (flash_mounted()) return FLASH_MOUNT "/canary";
+    return NULL;
+}
+
+int store_info(uint64_t *total, uint64_t *free_bytes)
+{
+    if (sd_mounted()) return sd_info(total, free_bytes);
+    if (flash_mounted()) return esp_vfs_fat_info(FLASH_MOUNT, total, free_bytes) == ESP_OK ? 0 : -1;
+    return -1;
+}
+
+const char *store_kind(void) { return sd_mounted() ? "sd" : "internal"; }
+
+bool store_format(void)
+{
+    if (sd_mounted() || !flash_mounted()) return sd_format();
+    return flash_format();
+}
