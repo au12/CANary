@@ -285,6 +285,7 @@ void app_main(void)
     esp_ota_mark_app_valid_cancel_rollback();
 
     web_start();
+    ble_start();
     xTaskCreate(vehicle_task, "vehicle", 12288, NULL, 6, NULL);
     xTaskCreate(sync_task, "sync", 16384, NULL, 4, NULL);
     xTaskCreate(housekeeping_task, "house", 6144, NULL, 3, NULL);

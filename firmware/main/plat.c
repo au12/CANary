@@ -219,6 +219,7 @@ static esp_err_t http_event(esp_http_client_event_t *ev)
 static int p_http(void *ctx, const cn_http_req *req, cn_http_resp *resp)
 {
     memset(resp, 0, sizeof(*resp));
+    if (!net_wifi_connected() && ble_relay_ready()) return ble_http(req, resp);
     http_ctx hc;
     memset(&hc, 0, sizeof(hc));
     cn_buf_init(&hc.body);

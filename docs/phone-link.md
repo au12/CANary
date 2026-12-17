@@ -1,0 +1,58 @@
+# The phone link (Bluetooth LE)
+
+From 0.3.0 the WiCAN Pro advertises a Bluetooth LE service for the Glovebox phone app. Through it the
+app shows the device's own pages (live readings, checks, codes) and, when CANary has no Wi-Fi,
+carries its uploads to Glovebox: CANary's sync runs exactly as on Wi-Fi, with the phone making the
+HTTP requests for it. Everything still only reads from the car. The one exception, clearing trouble
+codes, is described at the end.
+
+Nothing about this is tested on a real car or phone yet.
+
+## Pairing
+
+- The device's page shows a 6-digit code under **Device > Phone app**.
+- A phone signed in to Glovebox gets the code from Glovebox (the device sends it with every check-in
+  over Wi-Fi), so after CANary has checked in once at home the phone pairs by itself.
+- On first contact the phone sends the code and a random key of its own; afterwards it signs in with
+  the key. The device keeps the last four phones. Five wrong codes in a row lock pairing for a minute.
+- **New code, and forget paired phones** makes a new code and signs every phone out.
+- Underneath, the Bluetooth link is encrypted and bonded (LE Secure Connections). Phones may show a
+  one-time system prompt to pair.
+
+## Service
+
+| | UUID |
+| --- | --- |
+| Service | `6e1c0001-a0b2-4d4e-9c1f-ca0a1e000000` |
+| RX (phone writes) | `6e1c0002-a0b2-4d4e-9c1f-ca0a1e000000` |
+| TX (device notifies) | `6e1c0003-a0b2-4d4e-9c1f-ca0a1e000000` |
+
+The device advertises as `CANary-xxxx` while it is awake (the car is on, or something is still being
+uploaded). It prefers an MTU of 247.
+
+## Messages
+
+Each write or notification is one piece: a flags byte (bit 7 set on the first piece of a message)
+followed by up to MTU − 4 bytes. Pieces add up to a message: a kind byte, a 4-byte big-endian length,
+and the payload. Messages are at most 64 KB plus a little.
+
+| Kind | Direction | Payload |
+| --- | --- | --- |
+| `P` | phone → device | `code 123456\n<key>` to pair; `key <key>` afterwards. The key is 16 to 64 letters and digits. |
+| `p` | device → phone | `ok <device id>\n<device name>`, or `no <reason>` |
+| `A` | phone → device | An API request: `<method>\n<path>\n<query>\n\n<body>` (the paths of [device-api.md](device-api.md)) |
+| `a` | device → phone | Its reply: `<status>\n<content type>\n\n<body>` |
+| `H` | device → phone | An HTTP request for the phone to make: `<method>\n<url>\n<api key>\n<content type>\n\n<body>` |
+| `h` | phone → device | Its result: `<status>\n<server time, unix seconds>\n<Location header>\n\n<body>` |
+
+Until the phone has signed in, everything but `P` is answered with `p no …`. The phone only makes `H`
+requests to its own signed-in Glovebox server and refuses any other address.
+
+## Clearing trouble codes
+
+The one write CANary can make, approved for the phone app only: `POST /api/codes/clear` with
+`{"confirm":"clear"}`, over the link (or to the engine inside the Android app), with the ignition on
+and the engine off. It sends OBD service 04 to the functional address and nothing else, so codes in
+other control units stay. It is refused from the device's web page (403), without the confirmation
+(400) and with the engine running (409). The device log and the drive record it; the app adds a note
+to the vehicle's history in Glovebox with the codes it removed.

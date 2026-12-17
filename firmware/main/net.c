@@ -312,8 +312,10 @@ void net_poll(void)
     }
     if (g_engine) {
         cn_net_status st = {0};
-        st.connected = s_connected;
-        strlcpy(st.ssid, s_connected ? s_ssid : "", sizeof(st.ssid));
+        /* no Wi-Fi, but the phone app is connected and can carry uploads */
+        bool relay = !s_connected && ble_relay_ready();
+        st.connected = s_connected || relay;
+        strlcpy(st.ssid, s_connected ? s_ssid : relay ? "phone" : "", sizeof(st.ssid));
         strlcpy(st.ip, s_ip, sizeof(st.ip));
         st.rssi = s_connected ? s_rssi : 0;
         st.ap_active = s_ap_on;
@@ -321,6 +323,8 @@ void net_poll(void)
         cn_net_update(g_engine, &st);
     }
 }
+
+bool net_wifi_connected(void) { return s_connected; }
 
 void net_stop(void)
 {

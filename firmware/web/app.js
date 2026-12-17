@@ -1067,7 +1067,7 @@ const Device = {
       return;
     }
     if (page !== Device) return;
-    const topics = [['wifi', 'Wi-Fi'], ['glovebox', 'Glovebox'], ['vehicle', 'Vehicle'], ['power', 'Power'], ['storage', 'Storage'], ['system', 'System'], ['activity', 'Activity']];
+    const topics = [['wifi', 'Wi-Fi'], ['glovebox', 'Glovebox'], ['phone', 'Phone app'], ['vehicle', 'Vehicle'], ['power', 'Power'], ['storage', 'Storage'], ['system', 'System'], ['activity', 'Activity']];
     view.innerHTML = `<h1 class="page-title">Device</h1>
       <nav class="jump" aria-label="Settings">${topics.map(t => `<button data-jump="${t[0]}">${t[1]}</button>`).join('')}</nav>
       ${topics.map(t => `<h2 class="group-title" id="dv-${t[0]}-title">${t[1]}</h2><div class="sheet" id="dv-${t[0]}"></div>`).join('')}
@@ -1081,7 +1081,16 @@ const Device = {
     const el = $(`#dv-${name}`);
     if (el) el.innerHTML = this[name]();
     if (name === 'activity') this.tick();
+    if (name === 'phone') this.loadLink();
     this.live(S.st);
+  },
+  async loadLink() {
+    try {
+      const d = await api('/api/link');
+      const el = $('#dvLink');
+      if (el) setHTML(el, `<p class="pair-code" aria-label="Pairing code">${esc(d.code.slice(0, 3))} ${esc(d.code.slice(3))}</p>
+        <p class="footnote">${d.phones ? `${d.phones} phone${d.phones === 1 ? '' : 's'} paired.` : 'No phone paired yet.'}</p>`);
+    } catch (e) { /* older firmware */ }
   },
   onStatus(st) { this.live(st); },
   async tick() {
@@ -1152,6 +1161,12 @@ const Device = {
         <label>When to run it<select class="field" name="ap_mode"><option value="0"${w.ap_mode ? '' : ' selected'}>Only when no known network is in range</option><option value="1"${w.ap_mode ? ' selected' : ''}>Always</option></select></label>
         <div class="actions"><button class="btn primary">Save</button><button class="btn" type="button" data-act="ap-on">Turn it on for 15 minutes</button></div>
       </form></div>`;
+  },
+
+  phone() {
+    return `<div class="section"><p style="margin-top:0">The Glovebox app on your phone connects to CANary over Bluetooth in the car: it shows live readings and codes, and carries the drives to Glovebox when CANary has no Wi-Fi. A phone signed in to Glovebox pairs by itself once CANary has checked in at home; otherwise enter this code in the app.</p>
+      <div id="dvLink"></div>
+      <div class="actions"><button class="btn small" type="button" data-act="link-new">New code, and forget paired phones</button></div></div>`;
   },
 
   glovebox() {
@@ -1426,6 +1441,11 @@ view.addEventListener('click', async e => {
       const word = { yes: 'Yes', no: 'No', unknown: 'Not tried yet' };
       $('#dvSupport').innerHTML = `<table class="grid"><thead><tr><th>Control unit</th><th>Request</th><th>Answered</th><th>Used for</th><th>Good</th><th>Failed</th></tr></thead><tbody>${d.requests.map(r => `<tr><td>${esc(r.ecu)}</td><td>${esc(r.service)} ${esc(r.code)}</td><td>${word[r.supported] || esc(r.supported)}</td><td>${r.signals.map(esc).join(', ')}</td><td>${r.ok}</td><td>${r.errors}</td></tr>`).join('')}</tbody></table>`;
       b.textContent = 'Refresh the table';
+    } else if (act === 'link-new') {
+      if (!confirm('Make a new pairing code? Every paired phone has to pair again.')) return;
+      await api('/api/link/new-code', { method: 'POST' });
+      Device.loadLink();
+      toast('New code made');
     } else if (act === 'sysinfo') {
       const d = await api('/api/system');
       const rows = [['Build', d.build], ['Framework', d.idf], ['Started by', d.reset_reason], ['Running from', d.partition], ['Free memory', `${bytes(d.heap_free)} (lowest ${bytes(d.heap_min)})`],

@@ -357,3 +357,6 @@ details.more-readings[open] > summary h2::after { content: " ⌄"; }
 .st-bar i { position: absolute; top: -3px; width: 4px; height: 12px; margin-left: -2px; border-radius: 2px; background: var(--text); }
 .kv.frame { margin-top: 8px; font-size: 14px; }
 .mono-cell { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; overflow-wrap: anywhere; }
+
+/* the pairing code for the phone app */
+.pair-code { font: 600 34px/1.1 var(--mono, ui-monospace, Menlo, monospace); letter-spacing: .12em; margin: 12px 0 4px; }

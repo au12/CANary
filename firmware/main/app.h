@@ -34,6 +34,12 @@ const char *sd_card_name(void);
 
 /* plat.c */
 void plat_fill(cn_platform *pf);
+
+/* Bluetooth LE link to the Glovebox phone app (ble.c) */
+void ble_start(void);
+bool ble_relay_ready(void);
+int ble_http(const cn_http_req *req, cn_http_resp *resp);
+bool net_wifi_connected(void);
 void plat_can_shutdown(void);
 
 /* profiles (generated at build time from /profiles) */
