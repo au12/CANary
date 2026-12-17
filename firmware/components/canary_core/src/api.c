@@ -885,6 +885,21 @@ bool cn_api_handle(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
         cn_link_forget_phones(e);
         cn_link_new_code(e);
         ok_only(r);
+    } else if (post && !strcmp(p, "mark")) {
+        /* "Mark this moment": a marker in the drive being recorded, with an optional note */
+        cJSON *d = cJSON_Parse(req->body ? req->body : "");
+        const cJSON *n = cJSON_GetObjectItemCaseSensitive(d, "note");
+        char note[120] = "";
+        if (cJSON_IsString(n)) cn_strlcpy(note, n->valuestring, sizeof(note));
+        cJSON_Delete(d);
+        double at = cn_trip_mark(e, note);
+        if (at < 0) {
+            fail(r, 409, "No drive is being recorded right now.");
+        } else {
+            char buf[64];
+            snprintf(buf, sizeof(buf), "{\"ok\":true,\"at_s\":%.0f}", at);
+            cn_buf_puts(&r->body, buf);
+        }
     } else if (post && !strcmp(p, "codes/clear")) {
         cJSON *d = cJSON_Parse(req->body ? req->body : "");
         const cJSON *c = cJSON_GetObjectItemCaseSensitive(d, "confirm");

@@ -78,6 +78,10 @@ those older than the stale time. This is what the checks do, on the device and i
 | Kind | When | Content |
 | --- | --- | --- |
 | `dtc` | Each time trouble codes are read | `codes`: a list of `code`, `kind` (`stored`, `pending`, `permanent`), `module` (the control unit's name), and where known `ecu` (its id in the profile), `src` (the address that answered), `ftb` (failure type byte) and `status` (UDS status byte) |
+| `selftests` | Once a drive, after a few minutes | `tests`: the car's own self-test results (OBD service 06) |
+| `mark` | The person tapped "Mark this moment" | `n` (the how-manyth this drive), `note` (may be empty), `odo_km` |
+| `fillup` | The first fuel level of a drive is 15 points or more above the last drive's | `from`, `to` (percent), `odo_km` |
+| `codes_cleared` | Trouble codes were cleared from the phone app | `codes`: the codes that were stored |
 | `end` | Last line of a complete recording | The summary below |
 
 A recording without an `end` line was cut short, for instance by unplugging the device. It is

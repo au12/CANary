@@ -17,6 +17,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+static void fuel_watch(cn_engine *e, cn_trip *t);
+
 #define REQ_TIMEOUT_MS 160
 #define PROBE_TIMEOUT_MS 240
 #define TICK_MS 500
@@ -323,6 +325,7 @@ static bool load_profile(cn_engine *e, const char *id)
     e->speed_sig = cn_profile_signal_index(p, "speed");
     e->odo_sig = cn_profile_signal_index(p, "odometer");
     e->fuel_rate_sig = cn_profile_signal_index(p, "fuel_rate");
+    e->fuel_level_sig = cn_profile_signal_index(p, "fuel_level");
     e->mil_sig = cn_profile_signal_index(p, "mil");
     e->rr_cursor = 0;
     for (int i = 0; i < p->nsignals; i++) vars[i] = NAN;
@@ -402,7 +405,7 @@ cn_engine *cn_engine_create(const cn_platform *pf, cn_profile_loader loader, voi
     e->bat_rest_v = NAN;
     e->bat_crank_v = NAN;
     e->bat_off_h = NAN;
-    e->rpm_sig = e->speed_sig = e->odo_sig = e->fuel_rate_sig = e->mil_sig = -1;
+    e->rpm_sig = e->speed_sig = e->odo_sig = e->fuel_rate_sig = e->fuel_level_sig = e->mil_sig = -1;
     e->last_ui_ms = -1000000;
     cn_config_defaults(&e->cfg);
     char *cfg = pf->kv_load ? pf->kv_load(pf->ctx, "config") : NULL;
@@ -410,6 +413,10 @@ cn_engine *cn_engine_create(const cn_platform *pf, cn_profile_loader loader, voi
     free(cfg);
     load_state(e);
     cn_link_load_code(e);
+    e->fuel_last = NAN;
+    char *fl = e->pf.kv_load ? e->pf.kv_load(e->pf.ctx, "fuel_last") : NULL;
+    if (fl && *fl) e->fuel_last = atof(fl);
+    free(fl);
     e->boot_count++;
     float v = pf->vbat ? pf->vbat(pf->ctx) : NAN;
     e->has_vbat = !isnan(v);
@@ -1089,6 +1096,7 @@ static void periodic(cn_engine *e, int64_t now)
             if (sp > t->max_speed) t->max_speed = sp;
         }
         if (e->fuel_rate_sig >= 0 && !isnan(e->vars[e->fuel_rate_sig])) t->fuel_l += e->vars[e->fuel_rate_sig] * dt / 3600.0;
+        fuel_watch(e, t);
         if (now - e->last_eval_ms >= 5000) {
             e->last_eval_ms = now;
             cn_monitors_evaluate(p, tt);
@@ -1100,6 +1108,26 @@ static void periodic(cn_engine *e, int64_t now)
         cn_trips_retention(e);
     }
     if (now - e->last_state_save_ms > 10 * 60 * 1000) save_state(e);
+}
+
+/* Fill-up detection: the first fuel level of a drive against the last one of the drive before.
+ * A rise of 15 points or more means the tank was filled while parked. The drive gets a "fillup"
+ * event, which Glovebox turns into a reminder to add the fuel record. */
+#define FILLUP_RISE 15.0
+static void fuel_watch(cn_engine *e, cn_trip *t)
+{
+    if (e->fuel_level_sig < 0) return;
+    double fl = e->vars[e->fuel_level_sig];
+    if (isnan(fl) || fl < 0 || fl > 100) return;
+    t->fuel_now = fl;
+    if (t->fuel_checked) return;
+    t->fuel_checked = true;
+    if (!isnan(e->fuel_last) && fl - e->fuel_last >= FILLUP_RISE) {
+        char json[120];
+        snprintf(json, sizeof(json), "{\"from\":%.0f,\"to\":%.0f,\"odo_km\":%.1f}", e->fuel_last, fl, e->last_odo_km);
+        cn_trip_event(e, "fillup", json);
+        cn_log(e, 'i', "Fill-up: fuel %.0f%% -> %.0f%%", e->fuel_last, fl);
+    }
 }
 
 void cn_vehicle_step(cn_engine *e)

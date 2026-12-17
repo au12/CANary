@@ -612,6 +612,7 @@ const Live = {
     guideDb();
     view.innerHTML = `<h1 class="page-title">Live data</h1>
       <p class="page-sub" id="lvSub"></p>
+      <div class="actions" id="lvMark" hidden><button class="btn small" type="button" data-act="mark">Mark this moment</button><span class="muted" id="lvMarkSaid"></span></div>
       <div class="toolbar"><input class="field" id="lvFind" type="search" placeholder="Find a reading" aria-label="Find a reading" value="${esc(this.filter)}">
         <label class="check"><input type="checkbox" id="lvAll"${this.all ? ' checked' : ''}>Include readings this car does not report</label></div>
       <div id="lvBody"></div>`;
@@ -635,6 +636,7 @@ const Live = {
       ? `Reading ${st.signals_live} values from the car, the fastest several times a second.${st.learning ? ` Still working out what this car answers (${st.learning} requests left to try).` : ''}`
       : 'The car is off, so nothing is being read. Values appear when the ignition is switched on.';
     $('#lvSub').textContent = sub;
+    $('#lvMark').hidden = !S.st.trip.active;
 
     const q = this.filter;
     const list = d.signals.filter(s => (this.all || s.available) && (!q || s.name.toLowerCase().includes(q) || s.id.includes(q)));
@@ -1469,6 +1471,14 @@ view.addEventListener('click', async e => {
       const word = { yes: 'Yes', no: 'No', unknown: 'Not tried yet' };
       $('#dvSupport').innerHTML = `<table class="grid"><thead><tr><th>Control unit</th><th>Request</th><th>Answered</th><th>Used for</th><th>Good</th><th>Failed</th></tr></thead><tbody>${d.requests.map(r => `<tr><td>${esc(r.ecu)}</td><td>${esc(r.service)} ${esc(r.code)}</td><td>${word[r.supported] || esc(r.supported)}</td><td>${r.signals.map(esc).join(', ')}</td><td>${r.ok}</td><td>${r.errors}</td></tr>`).join('')}</tbody></table>`;
       b.textContent = 'Refresh the table';
+    } else if (act === 'mark') {
+      /* something happened: the drive's charts in Glovebox show where */
+      try {
+        const r = await api('/api/mark', { body: {} });
+        $('#lvMarkSaid').textContent = ` Marked, ${dur(r.at_s)} into the drive.`;
+      } catch (e) {
+        $('#lvMarkSaid').textContent = ` ${e.message}`;
+      }
     } else if (act === 'codes-clear') {
       Codes.clear('ask');
     } else if (act === 'codes-clear-yes') {

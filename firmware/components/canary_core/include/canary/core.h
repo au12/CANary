@@ -478,6 +478,9 @@ typedef struct {
     double distance_km, odo_start_km, max_speed, fuel_l;
     int64_t rpm_zero_since;
     bool dtc_logged;
+    bool fuel_checked;   /* the first fuel level of this drive was compared with the last drive's */
+    double fuel_now;     /* the latest fuel level this drive (NAN until read) */
+    int marks;           /* "mark this moment" taps this drive */
 } cn_trip;
 
 typedef struct {
@@ -577,7 +580,8 @@ typedef struct cn_engine {
     bool vin_tried;
     uint32_t pid_support[7]; /* mode 01 bitmaps for 0x01-0xE0 */
     bool pid_support_known;
-    int rpm_sig, speed_sig, odo_sig, fuel_rate_sig;
+    int rpm_sig, speed_sig, odo_sig, fuel_rate_sig, fuel_level_sig;
+    double fuel_last; /* fuel level at the end of the last drive (%), NAN when unknown */
     int probe_pending;
     int rr_cursor;
     int consecutive_timeouts;
@@ -705,6 +709,9 @@ int cn_worst_severity(const cn_engine *e, int *count_above_ok);
 void cn_trip_begin(cn_engine *e);
 void cn_trip_sample(cn_engine *e, int sig, double value, int64_t now_ms);
 void cn_trip_event(cn_engine *e, const char *kind, const char *json);
+/* "Mark this moment": puts a marker in the drive being recorded, with an optional note (the person
+   noticed something). Returns the seconds into the drive, or -1 when no drive is being recorded. */
+double cn_trip_mark(cn_engine *e, const char *note);
 void cn_trip_end(cn_engine *e, const char *reason);
 void cn_trips_scan(cn_engine *e);
 void cn_trips_retention(cn_engine *e);

@@ -91,6 +91,7 @@ and `unavailable` (the car does not report something the check needs; `why` name
 | `POST /api/diag/request` | Sends one read request to a control unit: `{"tx": "7E0", "data": "22 F1 90"}`, optionally `"rx"`. Only read services are accepted; anything else is answered with status 403. |
 | `GET /api/link` | The Bluetooth pairing code (`code`) and how many phones are paired (`phones`). See [phone-link.md](phone-link.md). |
 | `POST /api/link/new-code` | Makes a new pairing code and forgets every paired phone. Not accepted over the Bluetooth link itself. |
+| `POST /api/mark` | "Mark this moment": `{"note": "..."}` (optional) puts a marker in the drive being recorded, shown on its charts in Glovebox. `409` when no drive is being recorded. |
 | `POST /api/codes/clear` | `{"confirm": "clear"}`. Clears stored trouble codes (OBD service 04) and replies with the codes it cleared. Only from the Glovebox phone app, with the ignition on and the engine off: `403` from anywhere else, `400` without the confirmation, `409` when the engine is running or the car refuses. |
 
 ### Settings

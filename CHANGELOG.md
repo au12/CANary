@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Mark this moment.** A button on the Live page (and in the phone apps) puts a marker in the drive
+  being recorded, with an optional note, so the moment the car did something odd is easy to find on
+  the drive's charts in Glovebox. `POST /api/mark`.
+- **Fill-up detection.** When a drive starts with the tank 15 points or more fuller than the last one
+  ended, the drive records a `fillup` event; Glovebox offers to add the fuel record.
+
 ## v0.3.0 — 2026-12-17
 
 CANary talks to the Glovebox phone apps over Bluetooth: its pages on the phone in the car, its drives

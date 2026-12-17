@@ -559,6 +559,7 @@ static void test_healthy_drive(void)
     CHECK(r.e != NULL);
     if (!r.e) return;
     double odo0 = simcar_odometer(r.car);
+    r.e->fuel_last = 20; /* the last drive ended with 20 % in the tank; this one starts with 63 %: a fill-up */
 
     /* parked for the first 15 s: one probe, then silence */
     rig_run(&r, 12, true);
@@ -574,6 +575,13 @@ static void test_healthy_drive(void)
     CHECK(r.e->can_bitrate == 500000 && !r.e->can_ext);
     char why[48];
     CHECK(!cn_power_can_sleep(r.e, why, sizeof(why)));
+
+    /* "mark this moment", with a note */
+    cn_api_req mark = {.method = "POST", .path = "/api/mark", .body = "{\"note\":\"rattle over bumps\"}", .body_len = 28};
+    cn_api_resp mresp;
+    memset(&mresp, 0, sizeof mresp);
+    CHECK(cn_api_handle(r.e, &mark, &mresp) && mresp.status == 200 && mresp.body.p && strstr(mresp.body.p, "\"at_s\""));
+    cn_buf_free(&mresp.body);
 
     rig_run(&r, 12 * 60 - 425, true); /* just before the engine is switched off */
     CHECK(r.e->probe_pending == 0);
@@ -621,6 +629,9 @@ static void test_healthy_drive(void)
     CHECK(log && !strncmp(log, "#CNL 1\n#device canary-test01\n", 29));
     CHECK(log && strstr(log, "#vin 3VV2B7AX5JM012345\n") && strstr(log, "#profile vw-tiguan-mk2 "));
     CHECK(log && strstr(log, " rpm rpm fast Engine speed\n") && strstr(log, "\n!") && strstr(log, " end {\"id\":\""));
+    CHECK(log && strstr(log, " mark {\"n\":1,\"note\":\"rattle over bumps\""));
+    CHECK(log && strstr(log, " fillup {\"from\":20,\"to\":6"));
+    CHECK(r.e->fuel_last > 55 && r.e->fuel_last < 64); /* kept for the next drive */
     CHECK(len == ti->bytes && len > 100000);
     free(path);
 

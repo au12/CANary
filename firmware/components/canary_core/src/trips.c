@@ -224,6 +224,7 @@ static void trip_begin_locked(cn_engine *e)
         snprintf(t->id, sizeof(t->id), "nt-%08x", (unsigned)rnd);
     }
     t->odo_start_km = e->last_odo_km;
+    t->fuel_now = NAN;
     if (p) {
         cn_monitors_reset(p);
         for (int i = 0; i < p->nsignals; i++) {
@@ -288,6 +289,31 @@ void cn_trip_sample(cn_engine *e, int sig, double value, int64_t now_ms)
     tunlock(e);
 }
 
+double cn_trip_mark(cn_engine *e, const char *note)
+{
+    cn_trip *t = &e->trip;
+    tlock(e);
+    double at = -1;
+    if (t->active) {
+        at = (e->pf.mono_ms(e->pf.ctx) - t->start_mono) / 1000.0;
+        cn_buf b;
+        cn_buf_init(&b);
+        cn_jw w;
+        cn_jw_init(&w, &b);
+        cn_jw_obj(&w);
+        cn_jw_kint(&w, "n", ++t->marks);
+        cn_jw_kstr(&w, "note", note ? note : "");
+        cn_jw_knum(&w, "odo_km", e->last_odo_km, 1);
+        cn_jw_end_obj(&w);
+        char *json = cn_buf_take(&b);
+        if (json) cn_trip_event(e, "mark", json);
+        free(json);
+        cn_log(e, 'i', "Moment marked %.0f s into the drive", at);
+    }
+    tunlock(e);
+    return at;
+}
+
 void cn_trip_event(cn_engine *e, const char *kind, const char *json)
 {
     cn_trip *t = &e->trip;
@@ -328,6 +354,12 @@ static void trip_end_locked(cn_engine *e, const char *reason)
     ti.distance_km = t->distance_km;
     ti.odo_start_km = t->odo_start_km;
     ti.odo_end_km = e->last_odo_km;
+    if (!isnan(t->fuel_now)) { /* for the next drive's fill-up check */
+        e->fuel_last = t->fuel_now;
+        char fl[16];
+        snprintf(fl, sizeof(fl), "%.1f", t->fuel_now);
+        if (e->pf.kv_save) e->pf.kv_save(e->pf.ctx, "fuel_last", fl);
+    }
     ti.max_speed = t->max_speed;
     ti.fuel_l = t->fuel_l;
     ti.samples = t->samples;
