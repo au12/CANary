@@ -25,8 +25,8 @@ interpreter chip's handshake) follows MeatPi's open firmware and schematic,
 not affiliated with, endorsed by or supported by MeatPi; please do not ask them for help with
 it.
 
-**OBDb.** The Volkswagen-specific identifiers and scalings in `profiles/vw-*.json` are derived
-from the OBDb community database, <https://github.com/OBDb>, licensed
+**OBDb.** The Volkswagen-specific identifiers and scalings in `profiles/vw-*.json`, and the BMW
+ones in `profiles/bmw-*.json`, are derived from the OBDb community database, <https://github.com/OBDb>, licensed
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Those profile files are
 adaptations of that work. They are offered here under GPL-3.0-or-later, which Creative Commons
 lists as a compatible license for adaptations of BY-SA 4.0 material, and they remain available

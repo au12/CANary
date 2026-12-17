@@ -23,15 +23,21 @@ specifications. If your car proves one of them wrong, please
 | [Fuel mixture, bank to bank](#fuel-mixture-bank-to-bank) | Cylinder banks disagree on fuel | Any car | Warning |
 | [High-pressure fuel](#high-pressure-fuel) | Fuel rail pressure below target | Volkswagen EA888 Gen 3 | Critical |
 | [Low-pressure fuel](#low-pressure-fuel) | Low-side fuel pressure low | Volkswagen EA888 Gen 3 | Critical |
+| [Low-pressure fuel (BMW N55)](#low-pressure-fuel-bmw-n55) | Low-side fuel pressure low | BMW N55 | Critical |
 | [Knock control](#knock-control) | Engine pulling ignition timing | Volkswagen EA888 Gen 3 | Critical |
 | [Knock, cylinder to cylinder](#knock-cylinder-to-cylinder) | One cylinder knocks more than the others | Volkswagen EA888 Gen 3 | Warning |
 | [Misfires](#misfires) | Misfires counted | Volkswagen EA888 Gen 3 | Critical |
+| [Ignition timing, cylinder to cylinder](#ignition-timing-cylinder-to-cylinder) | One cylinder is pulling timing | BMW N55 | Warning |
+| [Misfires (BMW N55)](#misfires-bmw-n55) | Misfires counted | BMW N55 | Critical |
 | [Intake cam adaptation](#intake-cam-adaptation) | Intake cam timing has drifted | Volkswagen EA888 Gen 3 | Warning |
 | [Exhaust cam adaptation](#exhaust-cam-adaptation) | Exhaust cam timing has drifted | Volkswagen EA888 Gen 3 | Warning |
 | [Variable valve timing](#variable-valve-timing) | Cam timing not following its target | Volkswagen EA888 Gen 3 | Warning |
+| [Variable valve timing (BMW N55)](#variable-valve-timing-bmw-n55) | Cam timing not following its target | BMW N55 | Warning |
 | [Coolant temperature](#coolant-temperature) | Engine running hot | Any car | Critical |
 | [Warm-up time](#warm-up-time) | Slow to warm up | Any car | Warning |
 | [Oil temperature](#oil-temperature) | Oil running hot | Any car | Critical |
+| [Oil pressure](#oil-pressure) | Oil pressure low | BMW N55 | Critical |
+| [Transmission temperature](#transmission-temperature) | Transmission running hot | BMW N55 | Critical |
 | [Charging voltage](#charging-voltage) | Charging voltage low | Any car | Critical |
 | [Over-voltage](#over-voltage) | Charging voltage too high | Any car | Critical |
 | [Catalyst temperature](#catalyst-temperature) | Catalyst running hot | Any car | Critical |
@@ -181,6 +187,22 @@ The in-tank pump feeds the high-pressure pump. If it sags, the engine leans out 
 
 Common causes: in-tank fuel pump; fuel pump control module; clogged fuel filter.
 
+### Low-pressure fuel (BMW N55)
+
+Reports **Low-side fuel pressure low**.
+
+| | |
+| --- | --- |
+| Counts while | firm acceleration: `rpm > 600 && accel_pedal > 45` |
+| Measures | the lowest value of `lp_fuel_pressure` |
+| Verdict | skips the first 0.5 seconds each time the conditions begin; needs 6 seconds in total |
+| Advisory, warning, critical | none, below 400 kPa, below 300 kPa |
+| Profile | `bmw-n55`, id `lp_fuel_low` |
+
+The pump in the tank feeds the high-pressure pump on the engine at roughly 500 kPa (5 bar). If that supply sags when the engine is working hard, the high-pressure pump runs short and the engine loses power or misfires.
+
+Common causes: A tired in-tank fuel pump; A blocked fuel filter; A failing fuel pump control module; more fuel demand than the stock pump can meet (a tune, or ethanol blends).
+
 ## Ignition
 
 ### Knock control
@@ -231,6 +253,38 @@ Misfires send unburned fuel into the catalyst. A flashing check-engine light mea
 
 Common causes: ignition coil or spark plug; injector; intake leak; carbon build-up on intake valves; low compression.
 
+### Ignition timing, cylinder to cylinder
+
+Reports **One cylinder is pulling timing**.
+
+| | |
+| --- | --- |
+| Counts while | firm acceleration with a warm engine: `accel_pedal > 45 && rpm > 1800 && coolant_temp > 70` |
+| Measures | the 90th percentile of `timing_spread` |
+| Verdict | skips the first 0.5 seconds each time the conditions begin; needs 6 seconds in total |
+| Advisory, warning, critical | above 4°, above 6°, none |
+| Profile | `bmw-n55`, id `timing_one_cylinder` |
+
+The engine computer backs off the spark on any cylinder where it hears knock. A cylinder that is held back much further than the others, drive after drive, is being protected from something. A gear change can cause a short spread across all cylinders, which is why this looks at most of the time under load rather than the single worst moment.
+
+Common causes: A worn or cracked spark plug, or a failing ignition coil, on that cylinder; A fuel injector on that cylinder that is leaking or partly blocked; low-octane or poor fuel; carbon build-up on the intake valves; A tune that asks for more timing than the fuel allows.
+
+### Misfires (BMW N55)
+
+Reports **Misfires counted**.
+
+| | |
+| --- | --- |
+| Counts while | the engine running: `rpm > 500` |
+| Measures | the highest value of `misfire_total` |
+| Verdict | needs 60 seconds in total |
+| Advisory, warning, critical | above 2, above 12, above 60 |
+| Profile | `bmw-n55`, id `misfires` |
+
+A misfire is a cylinder that did not burn its charge. A handful on a cold start is common. Regular misfires send unburnt fuel into the exhaust, where it overheats the catalytic converter.
+
+Common causes: ignition coils (a common wear part on this engine); worn spark plugs; A leaking or blocked fuel injector; A split charge pipe or intake leak; carbon build-up on the intake valves.
+
 ## Valve timing
 
 ### Intake cam adaptation
@@ -280,6 +334,22 @@ Reports **Cam timing not following its target**.
 The variable valve timing adjuster is slow or not reaching position.
 
 Common causes: cam adjuster solenoid (magnet); low or dirty oil; cam adjuster itself.
+
+### Variable valve timing (BMW N55)
+
+Reports **Cam timing not following its target**.
+
+| | |
+| --- | --- |
+| Counts while | driving above 1500 rpm with a warm engine: `rpm > 1500 && coolant_temp > 70` |
+| Measures | the 95th percentile of `cam_in_error` |
+| Verdict | needs 60 seconds in total |
+| Advisory, warning, critical | above 5°, above 8°, none |
+| Profile | `bmw-n55`, id `cam_tracking` |
+
+The engine turns its camshafts with oil pressure to suit speed and load (BMW calls this VANOS). A cam that lags its target costs power and economy and usually ends in a warning light.
+
+Common causes: dirty or sticking VANOS solenoid valves; old or thin oil, or the wrong grade; low oil pressure; A worn VANOS unit.
 
 ## Cooling
 
@@ -332,6 +402,40 @@ Reports **Oil running hot**.
 Oil this hot thins out and breaks down quickly.
 
 Common causes: sustained high load or towing; low oil level; oil cooler or its coolant supply.
+
+### Oil pressure
+
+Reports **Oil pressure low**.
+
+| | |
+| --- | --- |
+| Counts while | driving above 2500 rpm with warm oil: `rpm > 2500 && oil_temp > 80` |
+| Measures | the lowest value of `oil_pressure` |
+| Verdict | skips the first 2 seconds each time the conditions begin; needs 30 seconds in total |
+| Advisory, warning, critical | none, below 180 kPa, below 120 kPa |
+| Profile | `bmw-n55`, id `oil_pressure_low` |
+
+This engine varies its oil pressure on purpose, so a low figure at idle or when cruising gently is normal. Above 2500 rpm with warm oil it should be well clear of these limits. Stop the engine if the car itself shows an oil pressure warning.
+
+Common causes: low oil level; oil thinned by fuel, or overdue for a change; A failing oil pump or its control valve; A leaking oil filter housing gasket (a known weak point); worn bearings.
+
+## Transmission
+
+### Transmission temperature
+
+Reports **Transmission running hot**.
+
+| | |
+| --- | --- |
+| Counts while | the engine running: `rpm > 400` |
+| Measures | the highest value of `trans_temp` |
+| Verdict | needs 2 minutes in total |
+| Advisory, warning, critical | none, above 118 °C, above 130 °C |
+| Profile | `bmw-n55`, id `trans_temp_high` |
+
+The automatic gearbox normally settles between about 80 and 100 °C. Fluid that runs much hotter ages quickly, and the gearbox will start protecting itself with harsher or delayed shifts.
+
+Common causes: towing, track use or long climbs; old transmission fluid; A blocked or failing transmission cooler or its thermostat; A slipping torque converter clutch.
 
 ## Electrical
 

@@ -14,6 +14,7 @@
 typedef struct {
     bool active;
     uint32_t resp_id, fc_id;
+    bool ea; /* extended addressing: each frame led by the tester's address */
     bool ext;
     uint8_t data[512];
     int len, sent;
@@ -446,6 +447,7 @@ static void respond(simcar *c, uint32_t resp_id, uint32_t fc_id, bool ext, const
         }
     if (!p) return;
     p->active = true;
+    p->ea = false;
     p->resp_id = resp_id;
     p->fc_id = fc_id;
     p->ext = ext;
@@ -464,16 +466,52 @@ static void flow_control(simcar *c, uint32_t id)
     for (int i = 0; i < 4; i++) {
         pending_t *p = &c->pend[i];
         if (!p->active || p->fc_id != id) continue;
+        const int o = p->ea ? 1 : 0;
         while (p->sent < p->len) {
             uint8_t d[8];
-            int n = p->len - p->sent > 7 ? 7 : p->len - p->sent;
-            d[0] = (uint8_t)(0x20 | (p->seq++ & 0x0F));
-            memcpy(d + 1, p->data + p->sent, (size_t)n);
-            push(c, p->resp_id, p->ext, d, n + 1);
+            int n = p->len - p->sent > 7 - o ? 7 - o : p->len - p->sent;
+            d[0] = CN_TESTER_ADDRESS;
+            d[o] = (uint8_t)(0x20 | (p->seq++ & 0x0F));
+            memcpy(d + o + 1, p->data + p->sent, (size_t)n);
+            push(c, p->resp_id, p->ext, d, n + 1 + o);
             p->sent += n;
         }
         p->active = false;
     }
+}
+
+/* The same as respond(), for a BMW control unit: every frame starts with the tester's address.
+ * Flow control is matched on the unit's own address, kept in fc_id. */
+static void respond_ea(simcar *c, uint8_t unit, const uint8_t *data, int len)
+{
+    uint8_t d[8] = {CN_TESTER_ADDRESS};
+    uint32_t resp_id = 0x600u + unit;
+    if (len <= 6) {
+        d[1] = (uint8_t)len;
+        memcpy(d + 2, data, (size_t)len);
+        push(c, resp_id, false, d, len + 2);
+        return;
+    }
+    pending_t *p = NULL;
+    for (int i = 0; i < 4; i++)
+        if (!c->pend[i].active || c->pend[i].resp_id == resp_id) {
+            p = &c->pend[i];
+            break;
+        }
+    if (!p) return;
+    p->active = true;
+    p->ea = true;
+    p->resp_id = resp_id;
+    p->fc_id = 0xEA00u | unit;
+    p->ext = false;
+    p->len = len;
+    memcpy(p->data, data, (size_t)len);
+    p->sent = 5;
+    p->seq = 1;
+    d[1] = (uint8_t)(0x10 | (len >> 8));
+    d[2] = (uint8_t)len;
+    memcpy(d + 3, data, 5);
+    push(c, resp_id, false, d, 8);
 }
 
 static int dtc_bytes(const char *list, uint8_t *out, int cap, bool uds, uint8_t status)
@@ -743,10 +781,104 @@ static void module_request(simcar *c, uint32_t tx, const uint8_t *req, int len)
     if (tx != 0x70E && tx != 0x746) negative(c, rx, false, req[0], req[0] == 0x22 ? 0x31 : 0x11);
 }
 
+/* ───── a BMW F-series: engine computer (12) and instrument cluster (60) behind 6F1 ───── */
+
+static int s16be(uint8_t *o, double v)
+{
+    int r = (int)lround(v);
+    o[0] = (uint8_t)(r >> 8);
+    o[1] = (uint8_t)r;
+    return 2;
+}
+
+/* Readings of a six-cylinder MEVD17 engine computer, with the identifiers and scalings of the
+ * bmw-n55 profile. Cylinders 5 and 6 mirror 1 and 2 of the four-cylinder model. */
+static int bmw_dme_did(simcar *c, uint16_t did, uint8_t *o)
+{
+    static const int cyl[6] = {0, 1, 2, 3, 0, 1};
+    switch (did) {
+    case 0x4205: return u16(o, c->boost_actual * 128);
+    case 0x4AB0: return u16(o, c->boost_target * 256);
+    case 0x4201: return u16(o, 99.0 * 256);
+    case 0x580F: o[0] = (uint8_t)lround((c->iat + 48) / 0.75); return 1;
+    case 0x4408: return u16(o, (c->oil + 273.15) * 10);
+    case 0x5805: return u16(o, (c->coolant + 273.15) * 10);
+    case 0x4A49: return s16be(o, (c->advance + c->knock[cyl[0]]) * 10);
+    case 0x4A4A: return s16be(o, (c->advance + c->knock[cyl[1]]) * 10);
+    case 0x4A4C: return s16be(o, (c->advance + c->knock[cyl[2]]) * 10);
+    case 0x4A4D: return s16be(o, (c->advance + c->knock[cyl[3]]) * 10);
+    case 0x4A4E: return s16be(o, (c->advance + c->knock[cyl[4]]) * 10);
+    case 0x4A4F: return s16be(o, (c->advance + c->knock[cyl[5]]) * 10);
+    case 0x56D7: return u16(o, c->rail_actual / 100.0 * 50);  /* kPa → bar × 50 */
+    case 0x58F3: return u16(o, c->lp_fuel / 100.0 * 1000);    /* kPa → bar × 1000 */
+    case 0x4AB1: return u16(o, c->speed * 100);
+    case 0x4B23: return u16(o, c->misfire[cyl[0]]);
+    case 0x4B24: return u16(o, c->misfire[cyl[1]]);
+    case 0x4B25: return u16(o, c->misfire[cyl[2]]);
+    case 0x4B30: return u16(o, c->misfire[cyl[3]]);
+    case 0x4B31: return u16(o, 0);
+    case 0x4B32: return u16(o, 0);
+    }
+    return -1;
+}
+
+static void bmw_negative(simcar *c, uint8_t unit, uint8_t sid, uint8_t nrc)
+{
+    uint8_t d[3] = {0x7F, sid, nrc};
+    respond_ea(c, unit, d, 3);
+}
+
+static void bmw_request(simcar *c, uint8_t unit, const uint8_t *req, int len)
+{
+    uint8_t out[64];
+    if (unit != 0x12 && unit != 0x60) return; /* nobody at that address */
+    if (req[0] == 0x19 && len >= 2) { /* no stored codes anywhere */
+        out[0] = 0x59;
+        out[1] = req[1];
+        out[2] = 0xFF;
+        respond_ea(c, unit, out, 3);
+        return;
+    }
+    if (req[0] != 0x22 || len < 3) {
+        bmw_negative(c, unit, req[0], 0x11);
+        return;
+    }
+    uint16_t did = (uint16_t)((req[1] << 8) | req[2]);
+    out[0] = 0x62;
+    out[1] = req[1];
+    out[2] = req[2];
+    int n = -1;
+    if (unit == 0x12) {
+        n = bmw_dme_did(c, did, out + 3);
+    } else if (did == 0xD10D) { /* the dash odometer, twice, in whole kilometres */
+        uint32_t km = (uint32_t)c->odo;
+        for (int k = 0; k < 2; k++) {
+            out[3 + k * 4] = (uint8_t)(km >> 24);
+            out[4 + k * 4] = (uint8_t)(km >> 16);
+            out[5 + k * 4] = (uint8_t)(km >> 8);
+            out[6 + k * 4] = (uint8_t)km;
+        }
+        n = 8;
+    }
+    if (n < 0)
+        bmw_negative(c, unit, 0x22, 0x31);
+    else
+        respond_ea(c, unit, out, 3 + n);
+}
+
 void simcar_rx(simcar *c, const cn_can_frame *f)
 {
     c->frames_seen++;
     if (!c->ign) return; /* asleep: nobody answers */
+    if (c->cfg.bmw && !f->ext && f->id == 0x6F1) {
+        /* extended addressing: the unit's address first, then the ISO-TP bytes */
+        uint8_t unit = f->data[0], type = f->data[1] >> 4;
+        if (type == 3)
+            flow_control(c, 0xEA00u | unit);
+        else if (type == 0 && (f->data[1] & 0x0F) >= 1 && (f->data[1] & 0x0F) <= 6)
+            bmw_request(c, unit, f->data + 2, f->data[1] & 0x0F);
+        return;
+    }
     uint8_t pci = f->data[0] >> 4;
     if (pci == 3) {
         flow_control(c, f->id);

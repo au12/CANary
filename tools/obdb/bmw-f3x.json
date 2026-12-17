@@ -1,0 +1,262 @@
+{
+  "id": "bmw-f3x-obdb",
+  "name": "BMW 3 and 4 Series F3x readings (OBDb)",
+  "description": "Every reading the OBDb community database lists for a 2016 BMW 4 Series, as a layer for car profiles to build on. Generated; see tools/obdb/README.md.",
+  "extends": [
+    "bmw-f-series"
+  ],
+  "year": 2016,
+  "rate": "rare",
+  "ecus": {
+    "6F1/612/12": "engine",
+    "6F1/618/18": "trans",
+    "6F1/629/29": "dsc",
+    "6F1/660/60": "cluster",
+    "6F1/678/78": "hvac",
+    "6F1/640/40": "body",
+    "6F1/630/30": "steering",
+    "6F1/663/63": "headunit"
+  },
+  "skip": [
+    "^Odometer",
+    "Sixth word",
+    "knots word"
+  ],
+  "canon": {
+    "engine:4408": {
+      "id": "oil_temp",
+      "rate": "slow"
+    },
+    "engine:5822": {
+      "id": "oil_temp"
+    },
+    "engine:4402": {
+      "id": "oil_temp"
+    },
+    "engine:4205": {
+      "id": "boost_actual",
+      "rate": "fast"
+    },
+    "engine:4AB0": {
+      "id": "boost_target",
+      "rate": "fast"
+    },
+    "engine:4201": {
+      "id": "baro"
+    },
+    "engine:56D7": {
+      "id": "rail_pressure",
+      "rate": "fast"
+    },
+    "engine:582F": {
+      "id": "cat_temp"
+    },
+    "engine:58F3": {
+      "id": "lp_fuel_pressure",
+      "name": "Low-side fuel pressure",
+      "group": "fuel",
+      "rate": "medium",
+      "dec": 0
+    },
+    "engine:586F": {
+      "id": "oil_pressure",
+      "name": "Engine oil pressure",
+      "unit": "kPa",
+      "group": "lubrication",
+      "rate": "medium",
+      "dec": 0
+    },
+    "engine:4436": {
+      "id": "oil_pressure"
+    },
+    "engine:4A49": {
+      "id": "timing_c1",
+      "name": "Ignition timing, cylinder 1",
+      "group": "ignition",
+      "rate": "fast",
+      "dec": 1
+    },
+    "engine:4A4A": {
+      "id": "timing_c2",
+      "name": "Ignition timing, cylinder 2",
+      "group": "ignition",
+      "rate": "fast",
+      "dec": 1
+    },
+    "engine:4A4C": {
+      "id": "timing_c3",
+      "name": "Ignition timing, cylinder 3",
+      "group": "ignition",
+      "rate": "fast",
+      "dec": 1
+    },
+    "engine:4A4D": {
+      "id": "timing_c4",
+      "name": "Ignition timing, cylinder 4",
+      "group": "ignition",
+      "rate": "fast",
+      "dec": 1
+    },
+    "engine:4A4E": {
+      "id": "timing_c5",
+      "name": "Ignition timing, cylinder 5",
+      "group": "ignition",
+      "rate": "fast",
+      "dec": 1
+    },
+    "engine:4A4F": {
+      "id": "timing_c6",
+      "name": "Ignition timing, cylinder 6",
+      "group": "ignition",
+      "rate": "fast",
+      "dec": 1
+    },
+    "engine:4B23": {
+      "id": "misfire_c1",
+      "name": "Misfires, cylinder 1",
+      "group": "ignition",
+      "rate": "medium",
+      "dec": 0
+    },
+    "engine:4B24": {
+      "id": "misfire_c2",
+      "name": "Misfires, cylinder 2",
+      "group": "ignition",
+      "rate": "medium",
+      "dec": 0
+    },
+    "engine:4B25": {
+      "id": "misfire_c3",
+      "name": "Misfires, cylinder 3",
+      "group": "ignition",
+      "rate": "medium",
+      "dec": 0
+    },
+    "engine:4B30": {
+      "id": "misfire_c4",
+      "name": "Misfires, cylinder 4",
+      "group": "ignition",
+      "rate": "medium",
+      "dec": 0
+    },
+    "engine:4B31": {
+      "id": "misfire_c5",
+      "name": "Misfires, cylinder 5",
+      "group": "ignition",
+      "rate": "medium",
+      "dec": 0
+    },
+    "engine:4B32": {
+      "id": "misfire_c6",
+      "name": "Misfires, cylinder 6",
+      "group": "ignition",
+      "rate": "medium",
+      "dec": 0
+    },
+    "engine:4A30": {
+      "id": "rough_c1",
+      "name": "Uneven running, cylinder 1",
+      "group": "ignition",
+      "rate": "slow",
+      "dec": 2
+    },
+    "engine:4A31": {
+      "id": "rough_c2",
+      "name": "Uneven running, cylinder 2",
+      "group": "ignition",
+      "rate": "slow",
+      "dec": 2
+    },
+    "engine:4A32": {
+      "id": "rough_c3",
+      "name": "Uneven running, cylinder 3",
+      "group": "ignition",
+      "rate": "slow",
+      "dec": 2
+    },
+    "engine:4A33": {
+      "id": "rough_c4",
+      "name": "Uneven running, cylinder 4",
+      "group": "ignition",
+      "rate": "slow",
+      "dec": 2
+    },
+    "engine:4A34": {
+      "id": "rough_c5",
+      "name": "Uneven running, cylinder 5",
+      "group": "ignition",
+      "rate": "slow",
+      "dec": 2
+    },
+    "engine:4A35": {
+      "id": "rough_c6",
+      "name": "Uneven running, cylinder 6",
+      "group": "ignition",
+      "rate": "slow",
+      "dec": 2
+    },
+    "engine:4506": {
+      "id": "cam_in_actual",
+      "name": "Intake cam position (actual)",
+      "group": "valve timing",
+      "rate": "medium",
+      "dec": 1
+    },
+    "engine:4505": {
+      "id": "cam_in_target",
+      "name": "Intake cam position (target)",
+      "group": "valve timing",
+      "rate": "medium",
+      "dec": 1
+    },
+    "engine:4507": {
+      "id": "cam_ex_actual",
+      "name": "Exhaust cam position (actual)",
+      "group": "valve timing",
+      "rate": "medium",
+      "dec": 1
+    },
+    "engine:4A94": {
+      "id": "cam_ex_target",
+      "name": "Exhaust cam position (target)",
+      "group": "valve timing",
+      "rate": "medium",
+      "dec": 1
+    },
+    "engine:5852": {
+      "id": "batt_current",
+      "name": "Battery current (battery sensor)",
+      "group": "electrical",
+      "rate": "slow",
+      "dec": 1
+    },
+    "engine:5853": {
+      "id": "vbat_sensor",
+      "name": "Battery voltage (battery sensor)",
+      "group": "electrical",
+      "rate": "slow",
+      "dec": 2
+    },
+    "engine:5854": {
+      "id": "batt_temp",
+      "name": "Battery temperature",
+      "group": "electrical",
+      "rate": "rare",
+      "dec": 0
+    },
+    "engine:4650": {
+      "id": "trans_temp",
+      "name": "Transmission fluid temperature",
+      "group": "transmission",
+      "rate": "slow",
+      "dec": 0
+    },
+    "engine:4AD5": {
+      "id": "fuel_temp",
+      "name": "Fuel temperature",
+      "group": "fuel",
+      "rate": "rare",
+      "dec": 0
+    }
+  }
+}

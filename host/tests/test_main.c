@@ -757,7 +757,7 @@ static void test_faulty_drive(void)
     CHECK(cn_api_handle(r.e, &post, &resp) && resp.status == 403 && r.h->tx_frames == tx);
     cn_buf_free(&resp.body);
     uint8_t clear[] = {0x04}, out[8];
-    cn_addr a = {0x7DF, 0, false};
+    cn_addr a = {.tx = 0x7DF};
     CHECK(cn_isotp_request(&r.h->pf, &a, clear, 1, out, sizeof(out), 100, NULL) == CN_ERR_DENIED && r.h->tx_frames == tx);
     rig_stop(&r);
 }
@@ -790,6 +790,49 @@ static void test_generic_car(void)
     CHECK_NEAR(r.gb.latest_mi, simcar_odometer(r.car), 1.0); /* km, as configured */
     CHECK(r.e->trips[0].uploaded_at == 0); /* raw logs need the CANary API */
     rig_stop(&r);
+}
+
+/* A BMW: control units behind 6F1 with extended addressing, six cylinders, the cluster's odometer in a
+ * reply that needs several frames. */
+static void test_bmw(void)
+{
+    g_test = "BMW, extended addressing";
+    simcar_cfg cfg = {.bmw = true, .vin = "WBA4B3C50GG123456", .knock_cyl3 = 7.0, .odometer_km = 139500};
+    rig r;
+    rig_start(&r, "bmw", &cfg, 12, true);
+    rig_run(&r, 12 * 60 + 200, true);
+    CHECK(!strcmp(r.e->profile->id, "bmw-435i-f3x"));
+    cn_signal *odo = sig(r.e, "odometer");
+    CHECK(odo->active == 0 && odo->n > 0); /* the cluster's own figure, first in the list */
+    CHECK_NEAR(odo->vmax, simcar_odometer(r.car), 2.0);
+    CHECK(sig(r.e, "oil_temp")->n > 0 && sig(r.e, "oil_temp")->vmax > 40 && sig(r.e, "oil_temp")->vmax < 140);
+    CHECK(sig(r.e, "boost_actual")->n > 0 && sig(r.e, "boost_target")->n > 0);
+    CHECK(sig(r.e, "timing_c6")->n > 0 && sig(r.e, "timing_spread")->n > 0);
+    CHECK(sig(r.e, "rail_pressure")->n > 0 && sig(r.e, "rail_pressure")->vmax > 3000); /* bar × 100 → kPa */
+    CHECK(mon(r.e, "timing_one_cylinder")->status >= CN_SEV_ADVISORY); /* cylinder 3 is held back */
+    CHECK(mon(r.e, "misfires")->status == CN_SEV_OK);
+    CHECK(r.e->ntrips == 1);
+    /* a reading the car does not have is dropped, not guessed */
+    CHECK(sig(r.e, "oil_pressure")->n == 0 && mon(r.e, "oil_pressure_low")->status == CN_SEV_NODATA);
+    rig_stop(&r);
+
+    /* a request too long for one frame goes out as a first frame and consecutive frames, each led
+       by the unit's address; the simulated car ignores it, which is enough to see the framing */
+    cn_addr a = {.tx = 0x6F1, .rx = 0x612, .ea = true, .ta = 0x12};
+    uint8_t one[] = {0x22, 0x44, 0x08}, out[64];
+    simcar_cfg quiet = {.bmw = true};
+    rig q;
+    rig_start(&q, "bmw-frames", &quiet, 2, false);
+    rig_run(&q, 40, false);
+    int n = cn_isotp_request(&q.h->pf, &a, one, 3, out, sizeof(out), 300, NULL);
+    CHECK(n == 5 && out[0] == 0x62 && out[1] == 0x44 && out[2] == 0x08);
+    cn_addr kombi = {.tx = 0x6F1, .rx = 0x660, .ea = true, .ta = 0x60};
+    uint8_t d10d[] = {0x22, 0xD1, 0x0D};
+    n = cn_isotp_request(&q.h->pf, &kombi, d10d, 3, out, sizeof(out), 300, NULL);
+    CHECK(n == 11 && out[0] == 0x62 && out[3] == out[7] && out[6] == out[10]); /* reassembled from two frames */
+    cn_addr nobody = {.tx = 0x6F1, .rx = 0x619, .ea = true, .ta = 0x19};
+    CHECK(cn_isotp_request(&q.h->pf, &nobody, one, 3, out, sizeof(out), 150, NULL) == CN_ERR_TIMEOUT);
+    rig_stop(&q);
 }
 
 static void test_clock_and_errors(void)
@@ -920,7 +963,7 @@ static void test_power_loss(void)
 int main(void)
 {
     static void (*const tests[])(void) = {test_util, test_bits_and_dtcs, test_expr, test_profiles, test_monitor_math,
-                                          test_healthy_drive, test_faulty_drive, test_generic_car, test_clock_and_errors,
+                                          test_healthy_drive, test_faulty_drive, test_generic_car, test_bmw, test_clock_and_errors,
                                           test_power_loss};
     FILE *quiet = freopen("/dev/null", "w", stderr); /* engine log chatter */
     (void)quiet;

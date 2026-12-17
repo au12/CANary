@@ -5,6 +5,9 @@
  *   - OBD-II functional, 11-bit:  7DF → 7E8..7EF, flow control to (responder - 8)
  *   - OBD-II functional, 29-bit:  18DB33F1 → 18DAF1xx, flow control to 18DAxxF1
  *   - physical (UDS):             tx → rx, flow control on tx
+ *   - physical, extended addressing (BMW): every frame starts with an address byte, the control
+ *     unit's in what we send and the tester's (F1) in what it answers, which leaves one byte
+ *     less for data in each frame
  */
 #include "canary/core.h"
 
@@ -64,19 +67,31 @@ static slot_t *slot_for(uint32_t id, bool create)
     return NULL;
 }
 
+/* Where the ISO-TP bytes start in a frame: after the address byte, if there is one. */
+static int lead(const cn_addr *a) { return a->ea ? 1 : 0; }
+
+/* A frame from the peer, as far as addressing goes. */
+static bool from_peer(const cn_addr *a, const cn_can_frame *f)
+{
+    return !a->ea || (f->dlc >= 2 && f->data[0] == CN_TESTER_ADDRESS);
+}
+
 /* Send the request (single frame, or first frame + consecutive frames). */
 static int send_request(const cn_platform *pf, const cn_addr *a, const uint8_t *req, int len)
 {
     uint8_t d[8];
-    if (len <= 7) {
-        d[0] = (uint8_t)len;
-        memcpy(d + 1, req, (size_t)len);
-        return send_frame(pf, a->tx, a->ext, d, len + 1);
+    const int o = lead(a);
+    if (o && (is_functional(a) || !a->rx)) return CN_ERR_PROTO; /* extended addressing is always physical */
+    d[0] = a->ta;
+    if (len <= 7 - o) {
+        d[o] = (uint8_t)len;
+        memcpy(d + o + 1, req, (size_t)len);
+        return send_frame(pf, a->tx, a->ext, d, len + 1 + o);
     }
     if (len > 4095 || is_functional(a) || !a->rx) return CN_ERR_PROTO; /* needs a physical peer */
-    d[0] = (uint8_t)(0x10 | (len >> 8));
-    d[1] = (uint8_t)len;
-    memcpy(d + 2, req, 6);
+    d[o] = (uint8_t)(0x10 | (len >> 8));
+    d[o + 1] = (uint8_t)len;
+    memcpy(d + o + 2, req, (size_t)(6 - o));
     int rc = send_frame(pf, a->tx, a->ext, d, 8);
     if (rc) return rc;
     /* wait for flow control */
@@ -89,25 +104,26 @@ static int send_request(const cn_platform *pf, const cn_addr *a, const uint8_t *
         int r = pf->can_recv(pf->ctx, &f, left);
         if (r < 0) return CN_ERR_BUS;
         if (r == 0) return CN_ERR_TIMEOUT;
-        if (f.id != a->rx || (f.data[0] >> 4) != 3) continue;
-        uint8_t fs = f.data[0] & 0x0F;
+        if (f.id != a->rx || !from_peer(a, &f) || (f.data[o] >> 4) != 3) continue;
+        uint8_t fs = f.data[o] & 0x0F;
         if (fs == 1) { /* wait */
             deadline = pf->mono_ms(pf->ctx) + 1000;
             continue;
         }
         if (fs != 0) return CN_ERR_PROTO; /* overflow */
-        stmin = f.data[2];
+        stmin = f.data[o + 2];
         break;
     }
     int gap = stmin <= 0x7F ? stmin : 1;
-    int sent = 6;
+    int sent = 6 - o;
     uint8_t seq = 1;
     while (sent < len) {
-        int n = len - sent > 7 ? 7 : len - sent;
-        d[0] = (uint8_t)(0x20 | (seq & 0x0F));
-        memcpy(d + 1, req + sent, (size_t)n);
+        int n = len - sent > 7 - o ? 7 - o : len - sent;
+        d[0] = a->ta;
+        d[o] = (uint8_t)(0x20 | (seq & 0x0F));
+        memcpy(d + o + 1, req + sent, (size_t)n);
         if (gap) pf->delay_ms(pf->ctx, gap);
-        rc = send_frame(pf, a->tx, a->ext, d, n + 1);
+        rc = send_frame(pf, a->tx, a->ext, d, n + 1 + o);
         if (rc) return rc;
         sent += n;
         seq++;
@@ -118,21 +134,25 @@ static int send_request(const cn_platform *pf, const cn_addr *a, const uint8_t *
 /* Feed one received frame into reassembly. Returns the completed slot, or NULL. */
 static slot_t *feed(const cn_platform *pf, const cn_addr *a, const cn_can_frame *f, int *err)
 {
-    if (f->dlc < 2) return NULL;
-    uint8_t pci = f->data[0] >> 4;
+    const int o = lead(a);
+    if (f->dlc < 2 + o || !from_peer(a, f)) return NULL;
+    const uint8_t *d = f->data + o; /* the ISO-TP bytes */
+    const int room = f->dlc - o;    /* how many of them this frame holds */
+    uint8_t pci = d[0] >> 4;
     if (pci == 0) {
-        int len = f->data[0] & 0x0F;
-        if (len == 0 || len > 7 || len > f->dlc - 1) return NULL;
+        int len = d[0] & 0x0F;
+        if (len == 0 || len > 7 - o || len > room - 1) return NULL;
         slot_t *s = slot_for(f->id, true);
         if (!s) return NULL;
         s->total = s->got = (uint16_t)len;
-        memcpy(s->buf, f->data + 1, (size_t)len);
+        memcpy(s->buf, d + 1, (size_t)len);
         s->done = true;
         return s;
     }
     if (pci == 1) {
-        int total = ((f->data[0] & 0x0F) << 8) | f->data[1];
-        if (total < 8) return NULL;
+        int total = ((d[0] & 0x0F) << 8) | d[1];
+        int first = 6 - o;
+        if (total < 8 - o || room < 2 + first) return NULL;
         slot_t *s = slot_for(f->id, true);
         if (!s) return NULL;
         if (total > CN_ISOTP_MAX) {
@@ -141,26 +161,27 @@ static slot_t *feed(const cn_platform *pf, const cn_addr *a, const cn_can_frame 
             return NULL;
         }
         s->total = (uint16_t)total;
-        s->got = 6;
+        s->got = (uint16_t)first;
         s->next_seq = 1;
         s->done = false;
-        memcpy(s->buf, f->data + 2, 6);
-        uint8_t fc[3] = {0x30, 0x00, 0x00}; /* continue, no block limit, no separation time */
-        if (send_frame(pf, flow_control_id(a, f->id), f->ext, fc, 3) != 0) *err = CN_ERR_BUS;
+        memcpy(s->buf, d + 2, (size_t)first);
+        /* continue, no block limit, no separation time; led by the control unit's address if it has one */
+        uint8_t fc[4] = {a->ta, 0x30, 0x00, 0x00};
+        if (send_frame(pf, flow_control_id(a, f->id), f->ext, fc + (1 - o), 3 + o) != 0) *err = CN_ERR_BUS;
         return NULL;
     }
     if (pci == 2) {
         slot_t *s = slot_for(f->id, false);
         if (!s || s->done || !s->total) return NULL;
-        if ((f->data[0] & 0x0F) != (s->next_seq & 0x0F)) {
+        if ((d[0] & 0x0F) != (s->next_seq & 0x0F)) {
             s->active = false;
             *err = CN_ERR_PROTO;
             return NULL;
         }
         int n = s->total - s->got;
-        if (n > 7) n = 7;
-        if (n > f->dlc - 1) n = f->dlc - 1;
-        memcpy(s->buf + s->got, f->data + 1, (size_t)n);
+        if (n > 7 - o) n = 7 - o;
+        if (n > room - 1) n = room - 1;
+        memcpy(s->buf + s->got, d + 1, (size_t)n);
         s->got = (uint16_t)(s->got + n);
         s->next_seq++;
         if (s->got >= s->total) {
@@ -196,7 +217,7 @@ int cn_isotp_request(const cn_platform *pf, const cn_addr *a, const uint8_t *req
         if (r < 0) return CN_ERR_BUS;
         if (r == 0) break;
         if (!accept_id(a, f.id, f.ext)) continue;
-        uint8_t pci = f.data[0] >> 4;
+        uint8_t pci = f.data[lead(a)] >> 4;
         slot_t *s = feed(pf, a, &f, &err);
         if (pci == 1 || pci == 2) {
             /* a multi-frame transfer is in progress: allow N_Cr between frames */
@@ -242,7 +263,7 @@ int cn_isotp_request_multi(const cn_platform *pf, const cn_addr *a, const uint8_
         if (r < 0) return count ? count : CN_ERR_BUS;
         if (r == 0) break;
         if (!accept_id(a, f.id, f.ext)) continue;
-        uint8_t pci = f.data[0] >> 4;
+        uint8_t pci = f.data[lead(a)] >> 4;
         slot_t *s = feed(pf, a, &f, &err);
         if (pci == 1 || pci == 2) {
             int64_t ext = pf->mono_ms(pf->ctx) + 1000;

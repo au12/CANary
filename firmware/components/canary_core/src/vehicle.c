@@ -550,6 +550,8 @@ static cn_addr addr_for(cn_engine *e, int ecu)
         a.tx = c->tx;
         a.rx = c->rx;
         a.ext = c->ext;
+        a.ea = c->ea;
+        a.ta = c->ta;
     }
     return a;
 }

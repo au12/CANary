@@ -9,6 +9,10 @@ generic-obd2          every standard reading, 13 checks
 └─ vw-mqb             control-unit addresses, cluster odometer, trouble codes of 9 modules
    └─ vw-ea888-gen3   engine-specific readings and 8 checks
       └─ vw-tiguan-mk2   VIN patterns, nothing else
+   └─ bmw-f-series    control units behind 6F1, cluster odometer, trouble codes of 9 modules
+      └─ bmw-f3x-obdb    about 300 readings imported from OBDb (generated)
+         └─ bmw-n55         the readings the checks use, and 6 checks
+            └─ bmw-435i-f3x   VIN patterns, nothing else
 ```
 
 ## Trying a profile
@@ -84,6 +88,13 @@ way to recognise it:
 `"dtc": true` the unit's trouble codes are read (UDS service 19). `name` is what people see
 beside a code.
 
+BMW puts every control unit behind one request address and tells them apart by a byte at the
+start of each frame. Write that byte as `ea`:
+
+```json
+"engine": { "tx": "6F1", "rx": "612", "ea": "12", "name": "Engine", "dtc": true }
+```
+
 ## Signals
 
 The generic profile defines fuel rail pressure from the two standard PIDs that can carry it:
@@ -111,6 +122,9 @@ The EA888 profile adds the engine computer's own identifiers in front, in one li
 | `dec` | Decimals to show |
 | `min`, `max` | A decoded value outside this range is thrown away as implausible |
 | `log` | `false` keeps the signal out of recordings |
+| `tier` | `"extended"` marks a reading that is recorded and shown but that no check uses. Imported readings carry it. |
+| `about` | A sentence on what the reading is, where the name does not say enough |
+| `values` | For a reading that is a state rather than a quantity: what each number means |
 | `src` | Where to get it; the first source the car answers is used |
 
 ### Sources
@@ -225,9 +239,10 @@ holds the cases both must pass; add to it when you find an edge.
 ## Where identifiers come from
 
 Standard PIDs are defined by SAE J1979 and are the same for every car. Manufacturer
-identifiers are not published. The Volkswagen ones here come from the
+identifiers are not published. The Volkswagen and BMW ones here come from the
 [OBDb](https://github.com/OBDb) community database (CC BY-SA 4.0), which collects what owners
-have worked out. When adding a car, list several candidate sources for a reading if you are
+have worked out. [`tools/obdb_import.py`](../tools/obdb/README.md) imports a whole model's
+readings from it as a layer to build on. When adding a car, list several candidate sources for a reading if you are
 unsure: CANary uses the first that answers and ignores the rest.
 
 ## Contributing a profile

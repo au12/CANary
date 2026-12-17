@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **BMW F-series, starting with the N55.** The engine now speaks BMW's way of addressing control
+  units, and there are profiles for the 335i and 435i: about 300 engine-computer readings, the
+  cluster's odometer, trouble codes from nine control units and six checks (ignition timing
+  cylinder to cylinder, misfires, valve timing, low-side fuel pressure, oil pressure,
+  transmission temperature). Tested against a simulated car only.
+- **Readings by the hundred.** `tools/obdb_import.py` imports a whole model's readings from the
+  OBDb community database as a profile layer. A profile can now hold 800 readings.
+
 ## 0.1.3
 
 Long-running stability: things that would only show up after weeks or months unattended.

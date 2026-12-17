@@ -149,7 +149,12 @@ typedef struct {
     uint32_t tx; /* request identifier */
     uint32_t rx; /* expected response identifier, 0 = any OBD responder */
     bool ext;    /* 29-bit identifiers */
+    bool ea;     /* ISO 15765-2 extended addressing: one address byte ahead of every frame's data (BMW) */
+    uint8_t ta;  /* with ea: the control unit's address, sent first in every frame we transmit */
 } cn_addr;
+
+/* With extended addressing, replies carry the tester's address in their first byte. */
+#define CN_TESTER_ADDRESS 0xF1
 
 typedef struct {
     uint32_t id;
@@ -207,8 +212,8 @@ void cn_expr_vars(const cn_expr *e, void (*fn)(void *ctx, int var), void *ctx);
 #define CN_ID_LEN 28
 #define CN_MAX_ECUS 16
 #define CN_MAX_SRC 6
-#define CN_MAX_SIGNALS 160
-#define CN_MAX_REQUESTS 200
+#define CN_MAX_SIGNALS 800
+#define CN_MAX_REQUESTS 800
 #define CN_MAX_MONITORS 64
 #define CN_MAX_LEVELS 6
 #define CN_MAX_CAUSES 6
@@ -240,6 +245,8 @@ typedef struct {
     char name[40];
     uint32_t tx, rx;
     bool ext;
+    bool ea;    /* extended addressing, see cn_addr */
+    uint8_t ta;
     bool dtc; /* include in UDS trouble-code sweeps */
 } cn_ecu;
 

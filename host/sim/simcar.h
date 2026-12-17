@@ -21,6 +21,7 @@ typedef struct {
     const char *vin;        /* default 3VV2B7AX5JM012345 */
     bool ext_ids;           /* answer on 29-bit identifiers instead (generic car) */
     bool no_uds;            /* behave like a car with standard OBD-II only */
+    bool bmw;               /* a BMW F-series instead: control units behind 6F1 with extended addressing */
     double wear_per_day;    /* faults grow by this fraction per simulated day (0.03 = 3 % a day) */
 } simcar_cfg;
 

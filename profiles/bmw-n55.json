@@ -1,0 +1,305 @@
+{
+  "schema": 1,
+  "id": "bmw-n55",
+  "name": "BMW N55 3.0 turbo six",
+  "description": "Engine readings and checks for the N55 six-cylinder (MEVD17.2 engine computer) in F-series cars. Identifiers and scalings come from the OBDb community database. The limits are first values and none of it is confirmed on a car yet.",
+  "extends": [
+    "bmw-f3x-obdb"
+  ],
+  "signals": [
+    {
+      "id": "oil_temp",
+      "min": -40,
+      "max": 200
+    },
+    {
+      "id": "oil_pressure",
+      "min": 0,
+      "max": 1200
+    },
+    {
+      "id": "timing_best",
+      "name": "Ignition timing, most advanced cylinder",
+      "unit": "°",
+      "group": "ignition",
+      "rate": "fast",
+      "dec": 1,
+      "log": false,
+      "src": [
+        {
+          "calc": "max(max(max(max(max(timing_c1, timing_c2), timing_c3), timing_c4), timing_c5), timing_c6)"
+        }
+      ]
+    },
+    {
+      "id": "timing_worst",
+      "name": "Ignition timing, most retarded cylinder",
+      "unit": "°",
+      "group": "ignition",
+      "rate": "fast",
+      "dec": 1,
+      "log": false,
+      "src": [
+        {
+          "calc": "min(min(min(min(min(timing_c1, timing_c2), timing_c3), timing_c4), timing_c5), timing_c6)"
+        }
+      ]
+    },
+    {
+      "id": "timing_spread",
+      "name": "Ignition timing, spread between cylinders",
+      "unit": "°",
+      "group": "ignition",
+      "rate": "fast",
+      "dec": 1,
+      "src": [
+        {
+          "calc": "timing_best - timing_worst"
+        }
+      ]
+    },
+    {
+      "id": "misfire_total",
+      "name": "Misfires, all cylinders",
+      "unit": "",
+      "group": "ignition",
+      "rate": "medium",
+      "dec": 0,
+      "src": [
+        {
+          "calc": "misfire_c1 + misfire_c2 + misfire_c3 + misfire_c4 + misfire_c5 + misfire_c6"
+        }
+      ]
+    },
+    {
+      "id": "rough_spread",
+      "name": "Uneven running, spread between cylinders",
+      "unit": "",
+      "group": "ignition",
+      "rate": "slow",
+      "dec": 2,
+      "src": [
+        {
+          "calc": "max(max(max(max(max(rough_c1, rough_c2), rough_c3), rough_c4), rough_c5), rough_c6) - min(min(min(min(min(rough_c1, rough_c2), rough_c3), rough_c4), rough_c5), rough_c6)"
+        }
+      ]
+    },
+    {
+      "id": "cam_in_error",
+      "name": "Intake cam, distance from target",
+      "unit": "°",
+      "group": "valve timing",
+      "rate": "medium",
+      "dec": 1,
+      "src": [
+        {
+          "calc": "abs(cam_in_actual - cam_in_target)"
+        }
+      ]
+    }
+  ],
+  "monitors": [
+    {
+      "id": "timing_one_cylinder",
+      "title": "Ignition timing, cylinder to cylinder",
+      "alert": "One cylinder is pulling timing",
+      "category": "Ignition",
+      "when": "accel_pedal > 45 && rpm > 1800 && coolant_temp > 70",
+      "needs": "firm acceleration with a warm engine",
+      "value": "timing_spread",
+      "stat": "p90",
+      "settle_s": 0.5,
+      "min_time_s": 6,
+      "unit": "°",
+      "dec": 1,
+      "levels": [
+        {
+          "severity": "warning",
+          "gt": 6
+        },
+        {
+          "severity": "advisory",
+          "gt": 4
+        }
+      ],
+      "summary": "Under load, one cylinder ran {value} behind the most advanced one.",
+      "ok": "The six cylinders fire within {value} of each other under load.",
+      "detail": "The engine computer backs off the spark on any cylinder where it hears knock. A cylinder that is held back much further than the others, drive after drive, is being protected from something. A gear change can cause a short spread across all cylinders, which is why this looks at most of the time under load rather than the single worst moment.",
+      "causes": [
+        "A worn or cracked spark plug, or a failing ignition coil, on that cylinder",
+        "A fuel injector on that cylinder that is leaking or partly blocked",
+        "Low-octane or poor fuel",
+        "Carbon build-up on the intake valves",
+        "A tune that asks for more timing than the fuel allows"
+      ]
+    },
+    {
+      "id": "misfires",
+      "title": "Misfires",
+      "alert": "Misfires counted",
+      "category": "Ignition",
+      "when": "rpm > 500",
+      "needs": "the engine running",
+      "value": "misfire_total",
+      "stat": "max",
+      "min_time_s": 60,
+      "unit": "",
+      "dec": 0,
+      "levels": [
+        {
+          "severity": "critical",
+          "gt": 60
+        },
+        {
+          "severity": "warning",
+          "gt": 12
+        },
+        {
+          "severity": "advisory",
+          "gt": 2
+        }
+      ],
+      "summary": "The engine computer counted {value} misfires.",
+      "ok": "No misfires worth mentioning ({value}).",
+      "detail": "A misfire is a cylinder that did not burn its charge. A handful on a cold start is common. Regular misfires send unburnt fuel into the exhaust, where it overheats the catalytic converter.",
+      "causes": [
+        "Ignition coils (a common wear part on this engine)",
+        "Worn spark plugs",
+        "A leaking or blocked fuel injector",
+        "A split charge pipe or intake leak",
+        "Carbon build-up on the intake valves"
+      ]
+    },
+    {
+      "id": "cam_tracking",
+      "title": "Variable valve timing",
+      "alert": "Cam timing not following its target",
+      "category": "Valve timing",
+      "when": "rpm > 1500 && coolant_temp > 70",
+      "needs": "driving above 1500 rpm with a warm engine",
+      "value": "cam_in_error",
+      "stat": "p95",
+      "min_time_s": 60,
+      "unit": "°",
+      "dec": 1,
+      "levels": [
+        {
+          "severity": "warning",
+          "gt": 8
+        },
+        {
+          "severity": "advisory",
+          "gt": 5
+        }
+      ],
+      "summary": "The intake cam was up to {value} away from where the engine computer asked it to be.",
+      "ok": "The intake cam follows its target within {value}.",
+      "detail": "The engine turns its camshafts with oil pressure to suit speed and load (BMW calls this VANOS). A cam that lags its target costs power and economy and usually ends in a warning light.",
+      "causes": [
+        "Dirty or sticking VANOS solenoid valves",
+        "Old or thin oil, or the wrong grade",
+        "Low oil pressure",
+        "A worn VANOS unit"
+      ]
+    },
+    {
+      "id": "lp_fuel_low",
+      "title": "Low-pressure fuel",
+      "alert": "Low-side fuel pressure low",
+      "category": "Fuel delivery",
+      "when": "rpm > 600 && accel_pedal > 45",
+      "needs": "firm acceleration",
+      "value": "lp_fuel_pressure",
+      "stat": "min",
+      "settle_s": 0.5,
+      "min_time_s": 6,
+      "unit": "kPa",
+      "dec": 0,
+      "levels": [
+        {
+          "severity": "critical",
+          "lt": 300
+        },
+        {
+          "severity": "warning",
+          "lt": 400
+        }
+      ],
+      "summary": "Fuel pressure from the tank dropped to {value} under load.",
+      "ok": "The tank pump held at least {value} under load.",
+      "detail": "The pump in the tank feeds the high-pressure pump on the engine at roughly 500 kPa (5 bar). If that supply sags when the engine is working hard, the high-pressure pump runs short and the engine loses power or misfires.",
+      "causes": [
+        "A tired in-tank fuel pump",
+        "A blocked fuel filter",
+        "A failing fuel pump control module",
+        "More fuel demand than the stock pump can meet (a tune, or ethanol blends)"
+      ]
+    },
+    {
+      "id": "oil_pressure_low",
+      "title": "Oil pressure",
+      "alert": "Oil pressure low",
+      "category": "Lubrication",
+      "when": "rpm > 2500 && oil_temp > 80",
+      "needs": "driving above 2500 rpm with warm oil",
+      "value": "oil_pressure",
+      "stat": "min",
+      "settle_s": 2,
+      "min_time_s": 30,
+      "unit": "kPa",
+      "dec": 0,
+      "levels": [
+        {
+          "severity": "critical",
+          "lt": 120
+        },
+        {
+          "severity": "warning",
+          "lt": 180
+        }
+      ],
+      "summary": "Oil pressure fell to {value} with the engine above 2500 rpm.",
+      "ok": "Oil pressure stayed at or above {value} above 2500 rpm.",
+      "detail": "This engine varies its oil pressure on purpose, so a low figure at idle or when cruising gently is normal. Above 2500 rpm with warm oil it should be well clear of these limits. Stop the engine if the car itself shows an oil pressure warning.",
+      "causes": [
+        "Low oil level",
+        "Oil thinned by fuel, or overdue for a change",
+        "A failing oil pump or its control valve",
+        "A leaking oil filter housing gasket (a known weak point)",
+        "Worn bearings"
+      ]
+    },
+    {
+      "id": "trans_temp_high",
+      "title": "Transmission temperature",
+      "alert": "Transmission running hot",
+      "category": "Transmission",
+      "when": "rpm > 400",
+      "needs": "the engine running",
+      "value": "trans_temp",
+      "stat": "max",
+      "min_time_s": 120,
+      "unit": "°C",
+      "dec": 0,
+      "levels": [
+        {
+          "severity": "critical",
+          "gt": 130
+        },
+        {
+          "severity": "warning",
+          "gt": 118
+        }
+      ],
+      "summary": "Transmission fluid reached {value}.",
+      "ok": "Transmission fluid peaked at {value}.",
+      "detail": "The automatic gearbox normally settles between about 80 and 100 °C. Fluid that runs much hotter ages quickly, and the gearbox will start protecting itself with harsher or delayed shifts.",
+      "causes": [
+        "Towing, track use or long climbs",
+        "Old transmission fluid",
+        "A blocked or failing transmission cooler or its thermostat",
+        "A slipping torque converter clutch"
+      ]
+    }
+  ]
+}

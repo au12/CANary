@@ -339,6 +339,17 @@ static bool build(cn_profile *p, const cJSON *doc, char *err, size_t err_len)
             return false;
         }
         e->ext = e->tx > 0x7FF || e->rx > 0x7FF;
+        const char *ea = jstr(it, "ea");
+        if (ea) {
+            bool ok3 = true;
+            uint32_t ta = cn_parse_u32(ea, 16, &ok3);
+            if (!ok3 || ta > 0xFF) {
+                snprintf(err, err_len, "ecu '%s': bad ea (one byte in hex)", it->string);
+                return false;
+            }
+            e->ea = true;
+            e->ta = (uint8_t)ta;
+        }
         e->dtc = jbool(it, "dtc", false);
         const char *name = jstr(it, "name");
         if (name) cn_strlcpy(e->name, name, sizeof(e->name));

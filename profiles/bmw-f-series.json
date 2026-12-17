@@ -1,0 +1,116 @@
+{
+  "schema": 1,
+  "id": "bmw-f-series",
+  "name": "BMW F-series (base)",
+  "description": "Shared by BMW models of the F generation (about 2011 to 2019): control units behind the 6F1 diagnostic address, the instrument cluster's odometer and a trouble-code sweep of the main modules. Engine data comes from an engine-family profile layered on top. The odometer identifier is confirmed on a 2016 435i; the rest is not confirmed on a car yet.",
+  "extends": [
+    "generic-obd2"
+  ],
+  "match": {
+    "vin": [
+      "WBA*",
+      "WBS*",
+      "WBY*",
+      "5UX*",
+      "5YM*",
+      "4US*",
+      "WBX*"
+    ],
+    "priority": 5
+  },
+  "can": {
+    "bitrate": 500000,
+    "id_bits": 11
+  },
+  "ecus": {
+    "obd": {
+      "rx": "7E8"
+    },
+    "engine": {
+      "tx": "6F1",
+      "rx": "612",
+      "ea": "12",
+      "name": "Engine",
+      "dtc": true
+    },
+    "trans": {
+      "tx": "6F1",
+      "rx": "618",
+      "ea": "18",
+      "name": "Transmission",
+      "dtc": true
+    },
+    "transfer": {
+      "tx": "6F1",
+      "rx": "619",
+      "ea": "19",
+      "name": "Transfer case (xDrive)",
+      "dtc": true
+    },
+    "dsc": {
+      "tx": "6F1",
+      "rx": "629",
+      "ea": "29",
+      "name": "Brakes / stability control",
+      "dtc": true
+    },
+    "steering": {
+      "tx": "6F1",
+      "rx": "630",
+      "ea": "30",
+      "name": "Power steering",
+      "dtc": true
+    },
+    "body": {
+      "tx": "6F1",
+      "rx": "640",
+      "ea": "40",
+      "name": "Body electronics",
+      "dtc": true
+    },
+    "cluster": {
+      "tx": "6F1",
+      "rx": "660",
+      "ea": "60",
+      "name": "Instrument cluster",
+      "dtc": true
+    },
+    "hvac": {
+      "tx": "6F1",
+      "rx": "678",
+      "ea": "78",
+      "name": "Climate control",
+      "dtc": true
+    },
+    "airbag": {
+      "tx": "6F1",
+      "rx": "601",
+      "ea": "01",
+      "name": "Airbag",
+      "dtc": true
+    },
+    "headunit": {
+      "tx": "6F1",
+      "rx": "663",
+      "ea": "63",
+      "name": "Head unit"
+    }
+  },
+  "signals": [
+    {
+      "id": "odometer",
+      "src": [
+        {
+          "uds": "D10D",
+          "ecu": "cluster",
+          "len": 32
+        },
+        {
+          "uds": "558E",
+          "ecu": "engine",
+          "len": 32
+        }
+      ]
+    }
+  ]
+}

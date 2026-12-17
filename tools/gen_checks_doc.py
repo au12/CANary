@@ -14,8 +14,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SOURCES = [
     ("generic-obd2", "Any car", "standard OBD-II readings"),
     ("vw-ea888-gen3", "Volkswagen EA888 Gen 3", "readings specific to the 1.8 and 2.0 TSI"),
+    ("bmw-n55", "BMW N55", "readings specific to the 3.0 turbo six"),
 ]
-ORDER = ["Boost", "Fuel mixture", "Fuel delivery", "Ignition", "Valve timing", "Cooling", "Lubrication", "Electrical", "Exhaust", "Diagnostics"]
+ORDER = ["Boost", "Fuel mixture", "Fuel delivery", "Ignition", "Valve timing", "Cooling", "Lubrication", "Transmission", "Electrical", "Exhaust", "Diagnostics"]
 STATS = {
     "mean": "the average of",
     "min": "the lowest value of",
@@ -85,10 +86,13 @@ def render():
         "[open an issue](https://github.com/au12/CANary/issues).",
         "",
     ]
-    checks = []
+    checks, seen = [], set()
     for profile_id, who, what in SOURCES:
         doc = json.loads((ROOT / "profiles" / f"{profile_id}.json").read_text(encoding="utf-8"))
         for m in doc.get("monitors", []):
+            if m["title"] in seen:  # the same check for another engine family: name the family
+                m = dict(m, title=f"{m['title']} ({who})")
+            seen.add(m["title"])
             checks.append((m, profile_id, who))
     categories = sorted({m.get("category", "General") for m, _, _ in checks}, key=lambda c: (ORDER.index(c) if c in ORDER else 99, c))
 
