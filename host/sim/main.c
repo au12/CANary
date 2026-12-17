@@ -98,6 +98,8 @@ int main(int argc, char **argv)
         cfg.idle_lean = 11;
         cfg.knock_cyl3 = 4.2;
         cfg.pending_dtcs = "P0299";
+        cfg.cat_wear = 0.35;
+        cfg.weak_battery = 0.9;
         cfg.abs_dtcs = "C10B8";
     } else if (!strcmp(scenario, "bmw")) {
         cfg.bmw = true;

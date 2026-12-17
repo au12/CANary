@@ -24,6 +24,8 @@
 #define KOEO_MAX_MS (15 * 60 * 1000)   /* then heartbeat only, then silence */
 #define STOP_GRACE_MS (5 * 60 * 1000)  /* engine stopped but ECU alive (start/stop systems) */
 #define DTC_INTERVAL_MS (10 * 60 * 1000)
+#define EXT_GAP_MS 400                    /* at most one request for readings no check uses, every 0.4 s */
+#define SELFTEST_AFTER_MS (3 * 60 * 1000) /* read the car's own self-tests this far into a drive */
 
 static int64_t now_ms(cn_engine *e) { return e->pf.mono_ms(e->pf.ctx); }
 static void lock(cn_engine *e) { if (e->pf.lock) e->pf.lock(e->pf.ctx); }
@@ -181,17 +183,23 @@ static void recompute_needed(cn_engine *e)
 {
     cn_profile *p = e->profile;
     int pending = 0;
-    for (int i = 0; i < p->nrequests; i++) p->requests[i].needed = false;
+    for (int i = 0; i < p->nrequests; i++) {
+        p->requests[i].needed = false;
+        p->requests[i].ext = true;
+    }
     for (int i = 0; i < p->nsignals; i++) {
         cn_signal *s = &p->signals[i];
         s->active = -1;
         bool probing = false;
+        for (int k = 0; k < s->nsrc; k++)
+            if (s->src[k].req >= 0 && !s->extended) p->requests[s->src[k].req].ext = false;
         for (int k = 0; k < s->nsrc && s->active < 0; k++) {
             cn_source *src = &s->src[k];
+            if (src->rejected) continue;
             if (src->kind == CN_SRC_CALC) {
                 s->active = (int8_t)k;
             } else if (src->kind == CN_SRC_DEVICE) {
-                if (src->code != CN_DEV_VBAT || e->has_vbat) s->active = (int8_t)k;
+                if (src->code == CN_DEV_TRIP_TIME || e->has_vbat) s->active = (int8_t)k;
             } else {
                 cn_request *r = &p->requests[src->req];
                 if (r->sup == CN_SUP_OK) {
@@ -296,7 +304,7 @@ static void save_support(cn_engine *e)
 static bool load_profile(cn_engine *e, const char *id)
 {
     char err[160] = "";
-    cn_profile *p = cn_profile_load(id, e->loader, e->loader_ctx, err, sizeof(err));
+    cn_profile *p = cn_profile_load_ex(id, e->loader, e->loader_ctx, e->cfg.tuned, err, sizeof(err));
     if (!p) {
         cn_log(e, 'e', "Profile %s failed to load: %s", id, err);
         return false;
@@ -389,6 +397,11 @@ cn_engine *cn_engine_create(const cn_platform *pf, cn_profile_loader loader, voi
     e->vbat = NAN;
     e->vbat_min_off = NAN;
     e->dtc_phase = -1;
+    e->st_phase = -1;
+    e->ff_phase = -1;
+    e->bat_rest_v = NAN;
+    e->bat_crank_v = NAN;
+    e->bat_off_h = NAN;
     e->rpm_sig = e->speed_sig = e->odo_sig = e->fuel_rate_sig = e->mil_sig = -1;
     e->last_ui_ms = -1000000;
     cn_config_defaults(&e->cfg);
@@ -413,6 +426,7 @@ cn_engine *cn_engine_create(const cn_platform *pf, cn_profile_loader loader, voi
 
 void cn_engine_destroy(cn_engine *e)
 {
+    if (e) free(e->discover.found);
     if (!e) return;
     if (e->trip.active) cn_trip_end(e, "shutdown");
     if (e->can_open && e->pf.can_close) e->pf.can_close(e->pf.ctx);
@@ -494,6 +508,10 @@ static void update_derived(cn_engine *e, int64_t now)
         } else if (src->kind == CN_SRC_DEVICE) {
             if (src->code == CN_DEV_VBAT)
                 cn_signal_update(e, i, e->vbat, now);
+            else if (src->code == CN_DEV_REST_V && !isnan(e->bat_rest_v))
+                cn_signal_update(e, i, e->bat_rest_v, now);
+            else if (src->code == CN_DEV_CRANK_V && !isnan(e->bat_crank_v))
+                cn_signal_update(e, i, e->bat_crank_v, now);
             else if (src->code == CN_DEV_TRIP_TIME && e->trip.active)
                 cn_signal_update(e, i, (now - e->trip.start_mono) / 1000.0, now);
         }
@@ -745,6 +763,11 @@ static void dtc_step(cn_engine *e)
     unlock(e);
     e->dtc_phase = -1;
     e->last_dtc_ms = now_ms(e);
+    for (int i = 0; i < e->ndtcs; i++)
+        if (e->dtcs[i].kind == CN_DTC_STORED && e->dtcs[i].ecu == 0xFF && strcmp(e->frame.code, e->dtcs[i].code) != 0 && e->ff_phase < 0) {
+            e->ff_phase = 0; /* read the conditions saved with it */
+            break;
+        }
     if (changed) {
         cn_buf b;
         cn_buf_init(&b);
@@ -770,9 +793,11 @@ static int choose_request(cn_engine *e, int64_t now, bool heartbeat_only)
     e->pick_count++;
     int best = -1, probe = -1;
     int64_t best_late = -1;
+    bool ext_ok = now - e->last_ext_ms >= EXT_GAP_MS;
     for (int i = 0; i < p->nrequests; i++) {
         cn_request *r = &p->requests[i];
         if (!r->needed || now < r->next_ms) continue;
+        if (r->ext && !ext_ok) continue; /* readings no check uses share a small part of the bus */
         if (r->sup == CN_SUP_UNKNOWN) {
             if (probe < 0) probe = i;
             continue;
@@ -811,7 +836,19 @@ static void decode(cn_engine *e, int ri, const uint8_t *resp, int len, int64_t n
         if (src->req != ri) continue;
         double raw;
         if (!cn_extract_bits(resp + skip, len - skip, src->bit, src->len, src->sign, src->lsb, &raw)) continue;
-        cn_signal_update(e, i, raw * src->mul / src->div + src->add, now);
+        double v = raw * src->mul / src->div + src->add;
+        if (src->has_range && (v < src->lo || v > src->hi)) {
+            /* A source that answers with values its range rules out is another encoding of the
+             * reading (or another reading): after three such replies, before it ever gave a good
+             * one, try the next source instead. */
+            if (s->n == 0 && ++src->bad >= 3) {
+                src->rejected = true;
+                cn_log(e, 'i', "%s: source %d answers outside its range; trying the next one", s->name, s->active + 1);
+                recompute_needed(e);
+            }
+            continue;
+        }
+        cn_signal_update(e, i, v, now);
     }
 }
 
@@ -824,6 +861,7 @@ static void poll_one(cn_engine *e, int64_t now, bool heartbeat_only)
         return;
     }
     cn_request *r = &p->requests[ri];
+    if (r->ext) e->last_ext_ms = now;
     cn_addr a = addr_for(e, r->ecu);
     uint8_t req[3], resp[128];
     int rl;
@@ -1131,10 +1169,19 @@ void cn_vehicle_step(cn_engine *e)
             e->heartbeat_logged = true;
             cn_log(e, 'i', "Ignition on, engine off: polling reduced to a heartbeat");
         }
-        if (e->dtc_phase >= 0 && !heartbeat_only)
+        if (e->discover.running && e->vs == CN_VS_KOEO && (e->extra_tick++ % 8) != 0)
+            cn_discover_step(e); /* every eighth step still polls, so an engine start is noticed */
+        else if (e->dtc_phase >= 0 && !heartbeat_only)
             dtc_step(e);
+        else if (e->vs == CN_VS_RUN && e->ff_phase >= 0 && (e->extra_tick++ % 3) == 0)
+            cn_freeze_step(e);
+        else if (e->vs == CN_VS_RUN && e->st_phase >= 0 && (e->extra_tick++ % 3) == 0)
+            cn_selftest_step(e);
         else
             poll_one(e, now, heartbeat_only);
+        if (e->vs == CN_VS_KOEO) cn_battery_sample_off(e, e->pf.vbat ? e->pf.vbat(e->pf.ctx) : NAN, now);
+        if (e->vs == CN_VS_RUN && e->trip.active && !e->st_read_this_drive && e->st_phase < 0 && now - e->trip.start_mono > SELFTEST_AFTER_MS)
+            e->st_phase = 0; /* the car's own self-tests, once per drive, after a few minutes */
         now = now_ms(e);
         if (e->dtc_phase < 0 && !heartbeat_only && now - e->last_dtc_ms > DTC_INTERVAL_MS) e->dtc_phase = 0;
 
@@ -1150,6 +1197,8 @@ void cn_vehicle_step(cn_engine *e)
         }
         if (e->vs == CN_VS_KOEO) {
             if (rpm > 300) {
+                cn_battery_on_wake(e, now); /* the start happened while CANary was already awake */
+                e->st_read_this_drive = false;
                 set_state(e, CN_VS_RUN);
                 e->heartbeat_logged = false;
                 lock(e);
@@ -1160,7 +1209,7 @@ void cn_vehicle_step(cn_engine *e)
                 e->trip.rpm_zero_since = 0;
                 if (e->dtc_read_wall || e->last_dtc_ms) log_dtc_event(e);
                 e->last_dtc_ms = now - DTC_INTERVAL_MS + 45000; /* re-read codes once the engine has settled */
-            } else if (!ui_active && now - e->vs_since_ms > KOEO_MAX_MS) {
+            } else if (!ui_active && !e->discover.running && now - e->vs_since_ms > KOEO_MAX_MS) {
                 go_off(e, "ignition left on");
             }
         } else {
@@ -1195,6 +1244,8 @@ void cn_vehicle_step(cn_engine *e)
     case CN_VS_OFF:
     default: {
         e->pf.delay_ms(e->pf.ctx, 200);
+        now = now_ms(e);
+        if (e->pf.vbat) cn_battery_sample_off(e, e->pf.vbat(e->pf.ctx), now);
         bool wake = e->wake_request;
         if (!wake && now - e->last_probe_ms > 20000) {
             if (e->has_vbat) {
@@ -1208,6 +1259,8 @@ void cn_vehicle_step(cn_engine *e)
         if (wake) {
             e->wake_request = false;
             e->wake_armed = false;
+            cn_battery_on_wake(e, now);
+            e->st_read_this_drive = false;
             set_state(e, CN_VS_DETECT);
         }
         break;

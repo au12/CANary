@@ -74,6 +74,7 @@ bool cn_config_from_json(cn_config *c, const char *json)
     }
     get_str(doc, "device_name", c->device_name, sizeof(c->device_name));
     get_bool(doc, "units_imperial", &c->units_imperial);
+    get_bool(doc, "tuned", &c->tuned);
     get_int(doc, "tz_offset_min", &c->tz_offset_min, -900, 900);
     get_secret(doc, "ui_password", c->ui_password, sizeof(c->ui_password));
 
@@ -152,6 +153,7 @@ char *cn_config_to_json(const cn_config *c, bool redact)
     cn_jw_obj(&w);
     cn_jw_kstr(&w, "device_name", c->device_name);
     cn_jw_kbool(&w, "units_imperial", c->units_imperial);
+    cn_jw_kbool(&w, "tuned", c->tuned);
     cn_jw_kint(&w, "tz_offset_min", c->tz_offset_min);
     if (redact)
         cn_jw_kbool(&w, "ui_password_set", c->ui_password[0] != 0);

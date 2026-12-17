@@ -110,6 +110,9 @@
           "ecu": "engine",
           "len": 32
         }
+      ],
+      "verified": [
+        "2016 BMW 435i xDrive Gran Coupe (instrument cluster, D10D)"
       ]
     }
   ]

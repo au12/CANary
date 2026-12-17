@@ -22,6 +22,8 @@ typedef struct {
     bool ext_ids;           /* answer on 29-bit identifiers instead (generic car) */
     bool no_uds;            /* behave like a car with standard OBD-II only */
     bool bmw;               /* a BMW F-series instead: control units behind 6F1 with extended addressing */
+    double cat_wear;        /* the catalyst self-test result creeps toward its limit by this much (0..0.6) */
+    double weak_battery;    /* extra volts the battery sags while cranking (1.2 = a tired battery) */
     double wear_per_day;    /* faults grow by this fraction per simulated day (0.03 = 3 % a day) */
 } simcar_cfg;
 

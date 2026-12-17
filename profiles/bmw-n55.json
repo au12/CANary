@@ -96,6 +96,54 @@
           "calc": "abs(cam_in_actual - cam_in_target)"
         }
       ]
+    },
+    {
+      "id": "svc_oil_km",
+      "name": "Oil service: distance left",
+      "unit": "km",
+      "group": "status",
+      "rate": "rare",
+      "dec": 0,
+      "min": -50000,
+      "max": 50000,
+      "service": {
+        "item": "oil",
+        "name": "Oil service",
+        "measures": "distance"
+      },
+      "src": [
+        {
+          "uds": "4411",
+          "ecu": "engine",
+          "len": 16,
+          "sign": true,
+          "mul": 10
+        }
+      ]
+    },
+    {
+      "id": "svc_plugs_km",
+      "name": "Spark plugs: distance left",
+      "unit": "km",
+      "group": "status",
+      "rate": "rare",
+      "dec": 0,
+      "min": -100000,
+      "max": 200000,
+      "service": {
+        "item": "spark_plugs",
+        "name": "Spark plugs",
+        "measures": "distance"
+      },
+      "src": [
+        {
+          "uds": "5489",
+          "ecu": "engine",
+          "len": 16,
+          "sign": true,
+          "mul": 100
+        }
+      ]
     }
   ],
   "monitors": [
@@ -131,7 +179,19 @@
         "Low-octane or poor fuel",
         "Carbon build-up on the intake valves",
         "A tune that asks for more timing than the fuel allows"
-      ]
+      ],
+      "tuned": {
+        "levels": [
+          {
+            "severity": "warning",
+            "gt": 7
+          },
+          {
+            "severity": "advisory",
+            "gt": 5
+          }
+        ]
+      }
     },
     {
       "id": "misfires",

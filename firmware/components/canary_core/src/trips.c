@@ -58,6 +58,34 @@ void cn_json_findings(cn_engine *e, cn_jw *w)
     cn_jw_end_arr(w);
 }
 
+/* The car's own service counters (oil, spark plugs, ...): one entry per item, distance and/or days left. */
+void cn_json_service(cn_engine *e, cn_jw *w)
+{
+    cn_profile *p = e->profile;
+    cn_jw_arr(w);
+    for (int i = 0; p && i < p->nsignals; i++) {
+        const cn_signal *s = &p->signals[i];
+        /* the last value read stands after the drive ends; the counters change slowly */
+        if (!s->service[0] || (!s->valid && !s->n) || isnan(s->value)) continue;
+        bool first = true;
+        for (int j = 0; j < i; j++) {
+            const cn_signal *t = &p->signals[j];
+            if ((t->valid || t->n) && !isnan(t->value) && !strcmp(t->service, s->service)) first = false;
+        }
+        if (!first) continue;
+        cn_jw_obj(w);
+        cn_jw_kstr(w, "item", s->service);
+        cn_jw_kstr(w, "name", s->service_name);
+        for (int j = i; j < p->nsignals; j++) {
+            const cn_signal *t = &p->signals[j];
+            if ((!t->valid && !t->n) || isnan(t->value) || strcmp(t->service, s->service) != 0) continue;
+            cn_jw_knum(w, t->service_measures == 2 ? "days" : "km", t->value, 0);
+        }
+        cn_jw_end_obj(w);
+    }
+    cn_jw_end_arr(w);
+}
+
 void cn_json_dtcs(cn_engine *e, cn_jw *w)
 {
     static const char *const kinds[] = {"", "stored", "pending", "permanent"};
@@ -76,6 +104,10 @@ void cn_json_dtcs(cn_engine *e, cn_jw *w)
         }
         if (d->ftb) cn_jw_kint(w, "ftb", d->ftb);
         if (d->status) cn_jw_kint(w, "status", d->status);
+        if (e->frame.n && !strcmp(e->frame.code, d->code) && d->kind == CN_DTC_STORED) {
+            cn_jw_key(w, "frame"); /* the conditions when it was stored */
+            cn_json_frame(&e->frame, w);
+        }
         cn_jw_end_obj(w);
     }
     cn_jw_end_arr(w);

@@ -158,6 +158,44 @@ S["vbat"] = dict(
              check=["Check the battery terminals for corrosion and tightness", "Have the battery and alternator load-tested (most parts stores do it free)"]),
 )
 S["ecu_voltage"] = dict(S["vbat"], what="Supply voltage as the engine computer measures it.")
+
+S["battery_rest"] = dict(
+    what="The battery's voltage just before the engine was started, after the car had stood for at least four hours. Standing lets the surface charge settle, so this shows how full the battery really is.",
+    normal=dict(lo=12.4, hi=12.9, basis="min", when="after standing four hours or more",
+                note="About 12.6 V is a full battery; 12.2 V is half full."),
+    low=dict(means="A battery that rests low is not being fully recharged, or something drains it while parked. Left that way it ages fast and can fail to start the car on a cold morning.",
+             causes=["Mostly short trips, so the alternator never refills it", "Something drawing current while the car is parked (a dash camera, a module that does not sleep)",
+                     "A battery near the end of its life", "A charging fault"],
+             check=["Take a longer drive, or put a charger on it overnight, and compare the next reading",
+                    "Have the battery load-tested; most shops do it free", "If it keeps dropping, have a parasitic drain test done"]),
+    high=dict(means="A resting voltage above about 13 V usually means the car had not really stood long, or a charger was just removed.",
+              causes=["A charger connected recently", "The car was not left long enough to settle"],
+              check=["Compare after a longer stand"]),
+)
+
+S["svc_oil_km"] = dict(
+    what="How far the car thinks it can go before its next oil service, by its own count. BMWs adjust this from how the engine is driven, so hard or short-trip driving brings it closer.",
+    low=dict(means="Below zero the oil service is overdue.", causes=["The service is due", "The counter was not reset at the last service"],
+             check=["Book the oil service, or reset the counter if it was just done"]),
+)
+
+S["svc_plugs_km"] = dict(
+    what="How far the car counts until the spark plugs are due, by its own count.",
+    low=dict(means="Below zero the plugs are overdue. Worn plugs cause misfires, especially on a tuned engine.",
+             causes=["The plugs are due", "The counter was not reset when they were changed"],
+             check=["Have the plugs changed, or reset the counter if they were"]),
+)
+
+S["battery_crank"] = dict(
+    what="The lowest voltage while the starter turned the engine. Starting is the hardest job a battery does, so a deep sag here is the clearest early sign of a weak battery.",
+    normal=dict(lo=10.0, hi=12.5, basis="min", when="during an engine start",
+                note="Measured at the diagnostic socket, a little below the battery itself. Cold weather lowers it."),
+    low=dict(means="A battery that sags well below 10 V while starting has lost capacity. It may still start the car today, but it is the battery most likely to leave you stranded on the next cold morning.",
+             causes=["Ageing battery (most last 4 to 6 years)", "Corroded or loose battery or ground cables", "A battery that is discharged (see resting voltage)",
+                     "A starter motor drawing too much current"],
+             check=["Have the battery load-tested", "Clean and tighten the battery terminals and ground straps",
+                    "Look at the resting voltage: a full battery that still sags is worn out"]),
+)
 S["vbat_gateway"] = dict(S["vbat"], what="Battery voltage as the car's gateway module measures it.")
 S["vbat_sensor"] = dict(S["vbat"], what="Battery voltage at the intelligent battery sensor on the battery's negative terminal.")
 S["batt_current"] = dict(what="Current flowing into (positive) or out of (negative) the battery, from the battery sensor. Large discharge with the engine running means the alternator is not keeping up.")
@@ -264,6 +302,8 @@ C = {
     "charge_temp_rise": dict(first=["Look at the intercooler for leaves, dirt or damage", "Compare on a cooler day and in free-flowing traffic"], urgency="watch"),
     "charging_low": dict(first=["Check the battery terminals for corrosion and tightness", "Have the battery and alternator load-tested"], urgency="soon"),
     "charging_high": dict(first=["Have the charging system tested; a failing regulator can damage the battery and electronics"], urgency="soon"),
+    "battery_rest_low": dict(first=["Take a longer drive or charge the battery overnight, then compare", "Have the battery load-tested", "If it keeps dropping, have a parasitic drain test done"], urgency="soon"),
+    "battery_crank_low": dict(first=["Have the battery load-tested before the weather turns cold", "Clean and tighten the battery terminals and ground straps"], urgency="soon"),
     "oil_overheat": dict(first=["Check the oil level", "Look at coolant temperature on the same drive", "Change the oil early if it has seen sustained heat"], urgency="soon"),
     "catalyst_overheat": dict(first=["Check for misfires and fix them first", "Drive gently until it is found"], urgency="now"),
     "codes_cleared_recently": dict(first=["If you didn't clear them, ask whoever had the car why", "On a car you're buying, ask for the diagnostic history"], urgency="watch"),

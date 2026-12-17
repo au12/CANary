@@ -352,3 +352,8 @@ details.more-readings > summary { list-style: none; cursor: pointer; }
 details.more-readings > summary::-webkit-details-marker { display: none; }
 details.more-readings > summary h2::after { content: " ›"; color: var(--faint); }
 details.more-readings[open] > summary h2::after { content: " ⌄"; }
+/* the car's own tests: where the result sits between its limits */
+.st-bar { grid-column: 2 / -1; position: relative; height: 6px; border-radius: 3px; margin-top: 8px; background: linear-gradient(90deg, var(--warn) 0 4%, var(--line-strong) 4% 96%, var(--warn) 96%); }
+.st-bar i { position: absolute; top: -3px; width: 4px; height: 12px; margin-left: -2px; border-radius: 2px; background: var(--text); }
+.kv.frame { margin-top: 8px; font-size: 14px; }
+.mono-cell { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; overflow-wrap: anywhere; }

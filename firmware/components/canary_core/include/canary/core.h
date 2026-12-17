@@ -225,7 +225,7 @@ void cn_expr_vars(const cn_expr *e, void (*fn)(void *ctx, int var), void *ctx);
 enum { CN_RATE_FAST = 0, CN_RATE_MED, CN_RATE_SLOW, CN_RATE_RARE, CN_RATE_ONCE, CN_RATE__N };
 enum { CN_SRC_OBD = 1, CN_SRC_UDS, CN_SRC_DEVICE, CN_SRC_CALC };
 enum { CN_SUP_UNKNOWN = 0, CN_SUP_OK, CN_SUP_NO };
-enum { CN_DEV_VBAT = 1, CN_DEV_TRIP_TIME };
+enum { CN_DEV_VBAT = 1, CN_DEV_TRIP_TIME, CN_DEV_REST_V, CN_DEV_CRANK_V };
 enum { CN_SEV_OK = 0, CN_SEV_ADVISORY, CN_SEV_WARNING, CN_SEV_CRITICAL, CN_SEV_NODATA = 0xFF };
 enum {
     CN_STAT_MEAN = 0, CN_STAT_MIN, CN_STAT_MAX, CN_STAT_P50, CN_STAT_P90, CN_STAT_P95, CN_STAT_P99,
@@ -261,6 +261,10 @@ typedef struct {
     double mul, div, add;
     cn_expr *calc;
     int16_t req; /* index into requests, -1 for device/calc */
+    bool has_range; /* "min"/"max" on the source: a reply outside it means this source is not the one */
+    bool rejected;  /* answered, but implausibly; the next source is used instead */
+    uint8_t bad;    /* implausible replies so far */
+    double lo, hi;
 } cn_source;
 
 typedef struct {
@@ -272,6 +276,10 @@ typedef struct {
     int8_t active; /* selected source, -1 none yet */
     bool log;
     bool extended; /* "tier": "extended": recorded and shown, used by no check */
+    char service[12];      /* "service": {"item": ...}: a service counter of the car's own, e.g. "oil" */
+    char service_name[32];
+    uint8_t service_measures; /* 1 distance left (km), 2 days left */
+    bool verified;            /* the profile names cars this reading was confirmed on */
     bool has_range;
     double lo, hi; /* plausibility range; outside is discarded */
     cn_source src[CN_MAX_SRC];
@@ -293,6 +301,7 @@ typedef struct {
     uint16_t code;
     uint8_t fails;
     bool needed;
+    bool ext; /* only feeds "extended" readings: asked for within a small budget */
     int64_t next_ms;
     int64_t last_ok_ms;
     uint32_t ok_count, err_count;
@@ -365,6 +374,9 @@ typedef struct {
 typedef char *(*cn_profile_loader)(void *ctx, const char *id);
 
 cn_profile *cn_profile_load(const char *id, cn_profile_loader load, void *ctx, char *err, size_t err_len);
+/* The same, for a tuned engine: each check's "tuned" keys replace its own. The resolved profile then says
+ * "tuned": true, so whoever analyses its drives again (Glovebox) judges them the same way. */
+cn_profile *cn_profile_load_ex(const char *id, cn_profile_loader load, void *ctx, bool tuned, char *err, size_t err_len);
 void cn_profile_free(cn_profile *p);
 int cn_profile_signal_index(const cn_profile *p, const char *id);
 /* Does a profile document's "match" block accept this VIN? Returns a score (0 = no match). */
@@ -403,6 +415,7 @@ typedef struct {
     bool log_enabled;
     int retention_days;
     bool units_imperial;
+    bool tuned; /* the engine runs a tune: checks use their "tuned" limits where the profile gives them */
     int tz_offset_min; /* local time = UTC + this; kept current by the web UI */
 } cn_config;
 
@@ -480,6 +493,45 @@ typedef struct {
     int failures;             /* syncs failed in a row, for backing off */
 } cn_sync;
 
+/* ───────────────────────────── the car's own self-tests (OBD-II service 06) ───────────────────────────── */
+
+#define CN_MAX_SELFTESTS 96
+typedef struct {
+    uint8_t mid, tid, uas;
+    uint32_t src;      /* responder */
+    double value, min, max;
+    char unit[10];
+} cn_selftest;
+
+/* ───────────────────────────── conditions when a code was stored (service 02) ───────────────────────────── */
+
+#define CN_FRAME_PIDS 12
+typedef struct {
+    char code[8];               /* the code that stored the frame; empty = none read */
+    uint8_t n;
+    uint8_t pid[CN_FRAME_PIDS];
+    double v[CN_FRAME_PIDS];
+} cn_freeze;
+
+/* ───────────────────────────── finding out what a control unit answers ───────────────────────────── */
+
+#define CN_DISCOVER_MAX 512
+typedef struct {
+    uint16_t did;
+    uint8_t len;
+    uint8_t data[24];
+} cn_found;
+
+typedef struct {
+    bool running, done;
+    int ecu;
+    uint16_t from, to, cur;
+    int nfound;
+    cn_found *found; /* [CN_DISCOVER_MAX], allocated when a run starts */
+    char stopped[64]; /* why it stopped early, if it did */
+    int64_t started_ms;
+} cn_discover;
+
 typedef struct {
     bool pending, done;
     cn_addr addr;
@@ -537,6 +589,27 @@ typedef struct cn_engine {
     cn_net_status net;
     cn_sync sync;
     cn_adhoc adhoc;
+    cn_discover discover;
+
+    /* the car's own self-tests, read once per drive */
+    cn_selftest selftests[CN_MAX_SELFTESTS];
+    int nselftests;
+    int64_t selftests_wall;
+    int st_phase;       /* -1 idle; 0..7 asking which tests exist; 8+ reading them */
+    uint32_t st_mids[8];
+    int st_cursor;
+    bool st_read_this_drive;
+    /* conditions when the first stored code was set */
+    cn_freeze frame;
+    int ff_phase; /* -1 idle */
+    cn_freeze ff_tmp;
+    /* battery health: voltage sampled while the car is off, to catch the start */
+    float bat_ring[150];
+    int64_t bat_ring_ms[150];
+    int bat_head, bat_n;
+    float bat_rest_v, bat_crank_v; /* NaN when not known for this drive */
+    float bat_off_h;
+    int64_t last_ext_ms;
 
     cn_event events[CN_EVENTS];
     int ev_head, ev_count;
@@ -551,7 +624,7 @@ typedef struct cn_engine {
     int dtc_phase;
     cn_dtc dtc_tmp[CN_MAX_DTCS];
     int ndtc_tmp;
-    uint32_t pick_count, boot_count;
+    uint32_t pick_count, boot_count, extra_tick;
     bool has_vbat, wake_request, support_dirty, heartbeat_logged;
     int mil_sig, detect_fails;
     int64_t last_derived_ms, last_eval_ms, last_retention_ms, last_state_save_ms, last_can_open_ms, last_hist_ms;
@@ -582,6 +655,19 @@ void cn_log(cn_engine *e, char level, const char *fmt, ...) __attribute__((forma
 bool cn_power_can_sleep(cn_engine *e, char *why, size_t why_len);
 /* While sleeping, the platform samples the supply voltage and asks whether to wake. */
 bool cn_power_should_wake(const cn_config *cfg, float vbat, float vbat_min_asleep);
+
+/* extras.c: self-tests, freeze frames, battery health, discovery */
+bool cn_selftest_step(cn_engine *e);      /* one request; false when there is nothing to do */
+bool cn_freeze_step(cn_engine *e);        /* one request; false when there is nothing to do */
+void cn_battery_sample_off(cn_engine *e, float v, int64_t now);
+void cn_battery_on_wake(cn_engine *e, int64_t now);
+bool cn_discover_step(cn_engine *e);      /* one request of a discovery run; false when none is running */
+const char *cn_discover_start(cn_engine *e, const char *ecu, uint16_t from, uint16_t to); /* NULL = started, else why not */
+void cn_json_selftests(cn_engine *e, cn_jw *w);
+void cn_json_service(cn_engine *e, cn_jw *w);
+char *cn_sync_checkin_json(cn_engine *e); /* the check-in body; the caller frees it */
+void cn_json_frame(const cn_freeze *f, cn_jw *w);
+const char *cn_mid_name(uint8_t mid, char *buf, size_t n);
 
 /* signals / monitors */
 void cn_signal_update(cn_engine *e, int idx, double value, int64_t now_ms);

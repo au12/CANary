@@ -156,7 +156,7 @@ static bool odometer_lubelogger(cn_engine *e, double odo_km)
     return ok;
 }
 
-static char *checkin_json(cn_engine *e)
+char *cn_sync_checkin_json(cn_engine *e)
 {
     cn_buf b;
     cn_buf_init(&b);
@@ -197,6 +197,21 @@ static char *checkin_json(cn_engine *e)
     cn_json_findings(e, &w);
     cn_jw_key(&w, "dtcs");
     cn_json_dtcs(e, &w);
+    if (e->nselftests) {
+        cn_jw_kint(&w, "selftests_time", e->selftests_wall);
+        cn_jw_key(&w, "selftests");
+        cn_json_selftests(e, &w);
+    }
+    if (!isnan(e->bat_rest_v) || !isnan(e->bat_crank_v)) {
+        cn_jw_key(&w, "battery");
+        cn_jw_obj(&w);
+        if (!isnan(e->bat_rest_v)) cn_jw_knum(&w, "rest_v", e->bat_rest_v, 2);
+        if (!isnan(e->bat_crank_v)) cn_jw_knum(&w, "crank_v", e->bat_crank_v, 2);
+        if (!isnan(e->bat_off_h)) cn_jw_knum(&w, "off_h", e->bat_off_h, 1);
+        cn_jw_end_obj(&w);
+    }
+    cn_jw_key(&w, "service");
+    cn_json_service(e, &w);
     cn_jw_end_obj(&w);
     unlock(e);
     return cn_buf_take(&b);
@@ -205,7 +220,7 @@ static char *checkin_json(cn_engine *e)
 /* Returns false on failure. *have_profile tells whether the server already holds our profile. */
 static bool checkin(cn_engine *e, bool *have_profile)
 {
-    char *body = checkin_json(e);
+    char *body = cn_sync_checkin_json(e);
     if (!body) return false;
     char path[96];
     snprintf(path, sizeof(path), "/api/canary/checkin?vehicleId=%d", e->cfg.gb_vehicle_id);

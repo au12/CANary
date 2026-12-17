@@ -282,12 +282,24 @@ static bool parse_source(cn_profile *p, cn_signal *s, const cJSON *j, cn_source 
             out->code = CN_DEV_VBAT;
         else if (!strcmp(v, "trip_time"))
             out->code = CN_DEV_TRIP_TIME;
+        else if (!strcmp(v, "rest_v"))
+            out->code = CN_DEV_REST_V;
+        else if (!strcmp(v, "crank_v"))
+            out->code = CN_DEV_CRANK_V;
         else
             goto bad;
     } else if (jstr(j, "calc")) {
         out->kind = CN_SRC_CALC; /* compiled once every signal exists */
     } else {
         goto bad;
+    }
+    {
+        const cJSON *slo = cJSON_GetObjectItemCaseSensitive(j, "min"), *shi = cJSON_GetObjectItemCaseSensitive(j, "max");
+        if (cJSON_IsNumber(slo) || cJSON_IsNumber(shi)) {
+            out->has_range = true;
+            out->lo = cJSON_IsNumber(slo) ? slo->valuedouble : -INFINITY;
+            out->hi = cJSON_IsNumber(shi) ? shi->valuedouble : INFINITY;
+        }
     }
     if (out->kind == CN_SRC_OBD || out->kind == CN_SRC_UDS) {
         out->req = (int16_t)request_index(p, out->ecu, out->mode, out->code, s->rate);
@@ -384,6 +396,14 @@ static bool build(cn_profile *p, const cJSON *doc, char *err, size_t err_len)
         s->dec = (uint8_t)cn_clamp_int(jnum(it, "dec", 1), 0, 6); /* the page rounds with it */
         s->log = jbool(it, "log", true);
         s->extended = jstr(it, "tier") && !strcmp(jstr(it, "tier"), "extended");
+        const cJSON *svc = cJSON_GetObjectItemCaseSensitive(it, "service");
+        if (cJSON_IsObject(svc) && jstr(svc, "item")) {
+            cn_strlcpy(s->service, jstr(svc, "item"), sizeof(s->service));
+            cn_strlcpy(s->service_name, jstr(svc, "name") ? jstr(svc, "name") : jstr(svc, "item"), sizeof(s->service_name));
+            s->service_measures = jstr(svc, "measures") && !strcmp(jstr(svc, "measures"), "days") ? 2 : 1;
+        }
+        const cJSON *ver = cJSON_GetObjectItemCaseSensitive(it, "verified");
+        s->verified = cJSON_IsArray(ver) && cJSON_GetArraySize(ver) > 0;
         s->active = -1;
         const cJSON *lo = cJSON_GetObjectItemCaseSensitive(it, "min"), *hi = cJSON_GetObjectItemCaseSensitive(it, "max");
         if (cJSON_IsNumber(lo) || cJSON_IsNumber(hi)) {
@@ -499,7 +519,36 @@ static bool build(cn_profile *p, const cJSON *doc, char *err, size_t err_len)
     return true;
 }
 
+/* Applies (tuned) or drops each check's "tuned" overrides. */
+static void apply_tuned(cJSON *acc, bool tuned)
+{
+    cJSON *mons = cJSON_GetObjectItemCaseSensitive(acc, "monitors"), *m;
+    cJSON_ArrayForEach(m, mons)
+    {
+        cJSON *t = cJSON_DetachItemFromObjectCaseSensitive(m, "tuned");
+        if (!cJSON_IsObject(t) || !tuned) {
+            cJSON_Delete(t);
+            continue;
+        }
+        cJSON *k = t->child;
+        while (k) {
+            cJSON *next = k->next;
+            cJSON *moved = cJSON_DetachItemViaPointer(t, k);
+            cJSON_DeleteItemFromObjectCaseSensitive(m, moved->string);
+            cJSON_AddItemToObject(m, moved->string, moved);
+            k = next;
+        }
+        cJSON_Delete(t);
+    }
+    if (tuned) cJSON_AddTrueToObject(acc, "tuned");
+}
+
 cn_profile *cn_profile_load(const char *id, cn_profile_loader load, void *ctx, char *err, size_t err_len)
+{
+    return cn_profile_load_ex(id, load, ctx, false, err, err_len);
+}
+
+cn_profile *cn_profile_load_ex(const char *id, cn_profile_loader load, void *ctx, bool tuned, char *err, size_t err_len)
 {
     char e2[128] = "";
     if (!err) {
@@ -523,6 +572,7 @@ cn_profile *cn_profile_load(const char *id, cn_profile_loader load, void *ctx, c
     cJSON_AddStringToObject(acc, "id", p->id);
     cJSON_AddStringToObject(acc, "name", p->name);
     cJSON_Delete(top);
+    apply_tuned(acc, tuned);
     bool ok = build(p, acc, err, err_len);
     if (ok) {
         p->resolved_json = cJSON_PrintUnformatted(acc);

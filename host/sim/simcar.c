@@ -287,6 +287,7 @@ static void step(simcar *c)
     if (c->running && !was_running) {
         c->run_time = 0;
         memset(c->misfire, 0, sizeof(c->misfire));
+        c->vbat -= 2.4 + c->cfg.weak_battery; /* the starter's pull; the alternator brings it back */
     }
     if (!c->running) {
         c->speed = fmax(0, c->speed - 8 * DT);
@@ -702,6 +703,56 @@ static void engine_request(simcar *c, const uint8_t *req, int len, bool function
         respond(c, resp_id, fc_id, ext, out, n + 2);
         return;
     }
+    case 0x06: { /* the car's own self-tests */
+        if (len < 2 || c->cfg.ext_ids) return;
+        uint8_t mid = req[1];
+        if (mid % 0x20 == 0) {
+            static const uint32_t blocks[8] = {0xC0000001u, 0x80004001u, 0x80000000u, 0, 0, 0x80000000u, 0, 0};
+            if (mid > 0xE0 || !blocks[mid / 0x20]) return;
+            uint32_t b = blocks[mid / 0x20];
+            uint8_t o[6] = {0x46, mid, (uint8_t)(b >> 24), (uint8_t)(b >> 16), (uint8_t)(b >> 8), (uint8_t)b};
+            respond(c, resp_id, fc_id, ext, o, 6);
+            return;
+        }
+        /* MID TID UAS value min max */
+        double cat = 0.18 + worn(c, c->cfg.cat_wear);
+        struct { uint8_t mid, tid, uas; double v, lo, hi, scale; } t[] = {
+            {0x01, 0x01, 0x0A, 0.455, 0.40, 0.50, 0.000122}, {0x01, 0x05, 0x10, 62, 0, 120, 1},
+            {0x02, 0x01, 0x0A, 0.45, 0.40, 0.50, 0.000122},  {0x21, 0x80, 0x1E, cat, 0, 0.75, 0.0000305},
+            {0x32, 0x80, 0x1C, 1.2, 0, 4.0, 0.01},           {0x3C, 0x80, 0x29, 30, 0, 160, 0.25},
+            {0xA1, 0x0B, 0x24, c->misfire[1], 0, 48, 1},
+        };
+        uint8_t o[64];
+        int n = 0;
+        o[n++] = 0x46;
+        for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+            if (t[i].mid != mid) continue;
+            uint16_t v = (uint16_t)lround(t[i].v / t[i].scale), lo = (uint16_t)lround(t[i].lo / t[i].scale), hi = (uint16_t)lround(t[i].hi / t[i].scale);
+            uint8_t r[9] = {mid, t[i].tid, t[i].uas, (uint8_t)(v >> 8), (uint8_t)v, (uint8_t)(lo >> 8), (uint8_t)lo, (uint8_t)(hi >> 8), (uint8_t)hi};
+            memcpy(o + n, r, 9);
+            n += 9;
+        }
+        if (n > 1) respond(c, resp_id, fc_id, ext, o, n);
+        else if (!functional) negative(c, resp_id, ext, 0x06, 0x12);
+        return;
+    }
+    case 0x02: { /* freeze frame 0: the conditions when the first stored code was set */
+        if (len < 3 || req[2] != 0) return;
+        uint8_t o[16] = {0x42, req[1], 0x00};
+        if (req[1] == 0x02) {
+            uint8_t code[2] = {0, 0};
+            if (c->cfg.stored_dtcs && c->cfg.stored_dtcs[0]) dtc_bytes(c->cfg.stored_dtcs, code, 2, false, 0);
+            o[3] = code[0];
+            o[4] = code[1];
+            respond(c, resp_id, fc_id, ext, o, 5);
+            return;
+        }
+        if (!c->cfg.stored_dtcs || !c->cfg.stored_dtcs[0]) return;
+        n = obd_pid(c, req[1], o + 3);
+        if (n < 0) return;
+        respond(c, resp_id, fc_id, ext, o, n + 3);
+        return;
+    }
     case 0x09:
         if (len >= 2 && req[1] == 0x02) {
             out[0] = 0x49;
@@ -816,6 +867,7 @@ static int bmw_dme_did(simcar *c, uint16_t did, uint8_t *o)
     case 0x4B24: return u16(o, c->misfire[cyl[1]]);
     case 0x4B25: return u16(o, c->misfire[cyl[2]]);
     case 0x4B30: return u16(o, c->misfire[cyl[3]]);
+    case 0x4411: return s16be(o, 5400 / 10.0); /* oil service due in 5,400 km */
     case 0x4B31: return u16(o, 0);
     case 0x4B32: return u16(o, 0);
     }

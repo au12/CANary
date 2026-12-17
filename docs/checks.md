@@ -42,6 +42,8 @@ specifications. If your car proves one of them wrong, please
 | [Torque converter when cruising](#torque-converter-when-cruising) | Torque converter slipping at a steady cruise | Volkswagen Tiguan (2018+) | Warning |
 | [Charging voltage](#charging-voltage) | Charging voltage low | Any car | Critical |
 | [Over-voltage](#over-voltage) | Charging voltage too high | Any car | Critical |
+| [Battery at rest](#battery-at-rest) | Battery low after standing | Any car | Warning |
+| [Battery while starting](#battery-while-starting) | Battery sags hard while starting | Any car | Warning |
 | [Catalyst temperature](#catalyst-temperature) | Catalyst running hot | Any car | Critical |
 | [Self-test history](#self-test-history) | Trouble codes were cleared recently | Any car | Advisory |
 
@@ -504,6 +506,38 @@ Reports **Charging voltage too high**.
 Over-voltage cooks the battery and can damage electronics. Cars that recover energy while slowing down briefly charge near 15 V on purpose, so the limit sits above that.
 
 Common causes: voltage regulator fault; battery sensor fault.
+
+### Battery at rest
+
+Reports **Battery low after standing**.
+
+| | |
+| --- | --- |
+| Counts while | a start after the car has stood for at least four hours: `1` |
+| Measures | the lowest value of `battery_rest` |
+| Verdict | needs 2 seconds in total |
+| Advisory, warning, critical | below 12.3 V, below 12 V, none |
+| Profile | `generic-obd2`, id `battery_rest_low` |
+
+A fully charged battery rests at about 12.6 V once the car has stood for a few hours. Below 12.3 V it is partly discharged; below 12.0 V it is mostly flat, which shortens its life and can leave the car unable to start in cold weather.
+
+Common causes: mostly short trips, so the battery never fully recharges; something drawing current while the car is parked; A battery near the end of its life; A charging fault (see charging voltage).
+
+### Battery while starting
+
+Reports **Battery sags hard while starting**.
+
+| | |
+| --- | --- |
+| Counts while | an engine start: `1` |
+| Measures | the lowest value of `battery_crank` |
+| Verdict | needs 2 seconds in total |
+| Advisory, warning, critical | below 10.2 V, below 9.6 V, none |
+| Profile | `generic-obd2`, id `battery_crank_low` |
+
+The starter draws a lot of current for about a second. A healthy battery holds above about 10 V while it does; one that sags well below that is losing capacity and is the classic sign of a battery about to fail, especially on a cold morning. CANary measures this at the diagnostic socket, so the figure is a little lower than at the battery itself.
+
+Common causes: ageing battery (most batteries last 4 to 6 years); corroded or loose battery or ground cables; very cold weather; A failing starter motor drawing too much.
 
 ## Exhaust
 

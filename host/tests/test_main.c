@@ -835,6 +835,79 @@ static void test_bmw(void)
     rig_stop(&q);
 }
 
+/* What CANary reads besides live readings: the car's self-tests, the conditions saved with a code,
+ * battery health around the start, a tuned engine's limits, and discovery. */
+static void test_extras(void)
+{
+    g_test = "self-tests, freeze frame, battery, tuned, discovery";
+    simcar_cfg cfg = {.stored_dtcs = "P0301", .mil = true, .cat_wear = 0.3, .weak_battery = 1.2};
+    rig r;
+    rig_start(&r, "extras", &cfg, 12, true);
+    /* stand for five hours first, so the battery's resting voltage counts */
+    simcar_seg segs[] = {{5 * 3600, -1, 0, false}, {4, 0, 0, true}, {60, 0, 0, false}, {420, 60, 0, false}, {300, 100, 0, false}, {600, -1, 0, false}};
+    simcar_script(r.car, segs, 6, false);
+    rig_run(&r, 5 * 3600 + 1100, true);
+    CHECK(r.e->nselftests >= 5);
+    bool cat = false;
+    for (int i = 0; i < r.e->nselftests; i++)
+        if (r.e->selftests[i].mid == 0x21) cat = r.e->selftests[i].value > 0.4 && r.e->selftests[i].value < 0.6 && r.e->selftests[i].max > 0.7;
+    CHECK(cat); /* catalyst result 0.18 + wear, limit 0.75 */
+    char name[56];
+    CHECK(!strcmp(cn_mid_name(0x21, name, sizeof(name)), "Catalytic converter, bank 1"));
+    CHECK(!strcmp(r.e->frame.code, "P0301") && r.e->frame.n >= 8);
+    CHECK(!isnan(r.e->bat_crank_v) && r.e->bat_crank_v < 10.5 && r.e->bat_crank_v > 8);
+    CHECK(!isnan(r.e->bat_rest_v) && r.e->bat_rest_v > 12.2 && r.e->bat_rest_v < 13.0);
+    CHECK(sig(r.e, "battery_crank")->n > 0 && mon(r.e, "battery_crank_low")->status >= CN_SEV_ADVISORY);
+    /* the check-in carries all of it */
+    char *body = cn_sync_checkin_json(r.e);
+    CHECK(body && strstr(body, "\"selftests\":[") && strstr(body, "\"crank_v\":") && strstr(body, "\"frame\":{"));
+    free(body);
+    rig_stop(&r);
+
+    /* a tuned engine: checks take their "tuned" limits, and the resolved profile says so */
+    char err[160] = "";
+    cn_profile *p = cn_profile_load_ex("bmw-435i-f3x", host_profile_loader, (void *)PROFILES, true, err, sizeof(err));
+    CHECK(p && strstr(p->resolved_json, "\"tuned\":true"));
+    int ti = -1;
+    for (int i = 0; p && i < p->nmonitors; i++)
+        if (!strcmp(p->monitors[i].id, "timing_one_cylinder")) ti = i;
+    CHECK(ti >= 0 && p->monitors[ti].levels[0].thr == 7);
+    cn_profile *q = cn_profile_load("bmw-435i-f3x", host_profile_loader, (void *)PROFILES, err, sizeof(err));
+    CHECK(q && !strstr(q->resolved_json, "\"tuned\"") && strcmp(p->hash, q->hash) != 0);
+    cn_profile_free(p);
+    cn_profile_free(q);
+
+    /* BMW: the car's own oil service counter, and discovery with the engine off */
+    simcar_cfg bmw = {.bmw = true, .vin = "WBA4B3C50GG123456"};
+    rig_start(&r, "extras-bmw", &bmw, 12, true);
+    simcar_seg koeo[] = {{15, -1, 0, false}, {900, 0, 0, true}};
+    simcar_script(r.car, koeo, 2, false);
+    rig_run(&r, 20, false);
+    r.e->wake_request = true; /* someone opened the device page */
+    rig_run(&r, 60, false);
+    CHECK(r.e->vs == CN_VS_KOEO);
+    CHECK(cn_discover_start(r.e, "nonesuch", 0x4400, 0x4420) != NULL);
+    CHECK(cn_discover_start(r.e, "engine", 0x4400, 0x4420) == NULL);
+    r.e->last_ui_ms = r.h->vt_ms;
+    rig_run(&r, 200, false);
+    CHECK(r.e->discover.done && !r.e->discover.stopped[0]);
+    bool f4408 = false, f4411 = false;
+    for (int i = 0; i < r.e->discover.nfound; i++) {
+        if (r.e->discover.found[i].did == 0x4408) f4408 = true;
+        if (r.e->discover.found[i].did == 0x4411) f4411 = true;
+    }
+    CHECK(f4408 && f4411 && r.e->discover.nfound == 2);
+    rig_stop(&r);
+    rig_start(&r, "extras-bmw2", &bmw, 12, true);
+    rig_run(&r, 12 * 60 + 100, true);
+    cn_signal *oil = sig(r.e, "svc_oil_km");
+    CHECK(oil->n > 0 && fabs(oil->vmax - 5400) < 1);
+    body = cn_sync_checkin_json(r.e);
+    CHECK(body && strstr(body, "\"item\":\"oil\"") && strstr(body, "\"km\":5400"));
+    free(body);
+    rig_stop(&r);
+}
+
 static void test_clock_and_errors(void)
 {
     g_test = "clock unknown";
@@ -963,7 +1036,7 @@ static void test_power_loss(void)
 int main(void)
 {
     static void (*const tests[])(void) = {test_util, test_bits_and_dtcs, test_expr, test_profiles, test_monitor_math,
-                                          test_healthy_drive, test_faulty_drive, test_generic_car, test_bmw, test_clock_and_errors,
+                                          test_healthy_drive, test_faulty_drive, test_generic_car, test_bmw, test_extras, test_clock_and_errors,
                                           test_power_loss};
     FILE *quiet = freopen("/dev/null", "w", stderr); /* engine log chatter */
     (void)quiet;

@@ -497,6 +497,90 @@
     ]
    }
   },
+  "battery_rest": {
+   "what": "The battery's voltage just before the engine was started, after the car had stood for at least four hours. Standing lets the surface charge settle, so this shows how full the battery really is.",
+   "normal": {
+    "lo": 12.4,
+    "hi": 12.9,
+    "basis": "min",
+    "when": "after standing four hours or more",
+    "note": "About 12.6 V is a full battery; 12.2 V is half full."
+   },
+   "low": {
+    "means": "A battery that rests low is not being fully recharged, or something drains it while parked. Left that way it ages fast and can fail to start the car on a cold morning.",
+    "causes": [
+     "Mostly short trips, so the alternator never refills it",
+     "Something drawing current while the car is parked (a dash camera, a module that does not sleep)",
+     "A battery near the end of its life",
+     "A charging fault"
+    ],
+    "check": [
+     "Take a longer drive, or put a charger on it overnight, and compare the next reading",
+     "Have the battery load-tested; most shops do it free",
+     "If it keeps dropping, have a parasitic drain test done"
+    ]
+   },
+   "high": {
+    "means": "A resting voltage above about 13 V usually means the car had not really stood long, or a charger was just removed.",
+    "causes": [
+     "A charger connected recently",
+     "The car was not left long enough to settle"
+    ],
+    "check": [
+     "Compare after a longer stand"
+    ]
+   }
+  },
+  "svc_oil_km": {
+   "what": "How far the car thinks it can go before its next oil service, by its own count. BMWs adjust this from how the engine is driven, so hard or short-trip driving brings it closer.",
+   "low": {
+    "means": "Below zero the oil service is overdue.",
+    "causes": [
+     "The service is due",
+     "The counter was not reset at the last service"
+    ],
+    "check": [
+     "Book the oil service, or reset the counter if it was just done"
+    ]
+   }
+  },
+  "svc_plugs_km": {
+   "what": "How far the car counts until the spark plugs are due, by its own count.",
+   "low": {
+    "means": "Below zero the plugs are overdue. Worn plugs cause misfires, especially on a tuned engine.",
+    "causes": [
+     "The plugs are due",
+     "The counter was not reset when they were changed"
+    ],
+    "check": [
+     "Have the plugs changed, or reset the counter if they were"
+    ]
+   }
+  },
+  "battery_crank": {
+   "what": "The lowest voltage while the starter turned the engine. Starting is the hardest job a battery does, so a deep sag here is the clearest early sign of a weak battery.",
+   "normal": {
+    "lo": 10.0,
+    "hi": 12.5,
+    "basis": "min",
+    "when": "during an engine start",
+    "note": "Measured at the diagnostic socket, a little below the battery itself. Cold weather lowers it."
+   },
+   "low": {
+    "means": "A battery that sags well below 10 V while starting has lost capacity. It may still start the car today, but it is the battery most likely to leave you stranded on the next cold morning.",
+    "causes": [
+     "Ageing battery (most last 4 to 6 years)",
+     "Corroded or loose battery or ground cables",
+     "A battery that is discharged (see resting voltage)",
+     "A starter motor drawing too much current"
+    ],
+    "check": [
+     "Have the battery load-tested",
+     "Clean and tighten the battery terminals and ground straps",
+     "Look at the resting voltage: a full battery that still sags is worn out"
+    ]
+   }
+  },
   "vbat_gateway": {
    "what": "Battery voltage as the car's gateway module measures it.",
    "normal": {
@@ -1032,6 +1116,21 @@
   "charging_high": {
    "first": [
     "Have the charging system tested; a failing regulator can damage the battery and electronics"
+   ],
+   "urgency": "soon"
+  },
+  "battery_rest_low": {
+   "first": [
+    "Take a longer drive or charge the battery overnight, then compare",
+    "Have the battery load-tested",
+    "If it keeps dropping, have a parasitic drain test done"
+   ],
+   "urgency": "soon"
+  },
+  "battery_crank_low": {
+   "first": [
+    "Have the battery load-tested before the weather turns cold",
+    "Clean and tighten the battery terminals and ground straps"
    ],
    "urgency": "soon"
   },

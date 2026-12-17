@@ -118,6 +118,11 @@ function valParts(v, unit, dec) {
 
 const dist = (km, dec = 0) => val(km, 'km', dec);
 
+/* a test result to three significant figures: 0.455, 62, 1.2 */
+function sig3(v) {
+  return v == null ? '–' : String(Number(Number(v).toPrecision(3)));
+}
+
 function bytes(n) {
   if (n >= 1e9) return `${num(n / 1e9, 1)} GB`;
   if (n >= 1e6) return `${num(n / 1e6, 1)} MB`;
@@ -434,14 +439,14 @@ const Health = {
   },
   async tick() {
     if (!S.st) return;
-    let f, d, db;
+    let f, d, db, t;
     try {
-      [f, d, db] = await Promise.all([api('/api/findings'), api('/api/dtcs'), dtcDb(), guideDb()]);
+      [f, d, db, , t] = await Promise.all([api('/api/findings'), api('/api/dtcs'), dtcDb(), guideDb(), api('/api/selftests').catch(() => null)]);
     } catch (e) {
       return;
     }
     const el = $('#hBody');
-    if (el) setHTML(el, this.render(S.st, f, d, db));
+    if (el) setHTML(el, this.render(S.st, f, d, db) + this.extras(t));
   },
   render(st, f, d, db) {
     const mons = f.monitors;
@@ -533,7 +538,38 @@ const Health = {
     }
     return html;
   },
-  open: { waiting: false, absent: false },
+  /* What the car says about itself: its service counters and the results of its own tests (OBD service 06). */
+  extras(t) {
+    if (!t) return '';
+    let html = '';
+    if (t.service && t.service.length) {
+      html += `<h2 class="group-title">Service, as the car counts it</h2><div class="sheet">` + t.service.map(s => {
+        const parts = [];
+        if (s.km != null) parts.push(s.km < 0 ? `${dist(-s.km)} overdue` : `due in ${dist(s.km)}`);
+        if (s.days != null) parts.push(s.days < 0 ? `${count(-s.days)} ${plural(-s.days, 'day')} overdue` : `due in ${count(s.days)} ${plural(s.days, 'day')}`);
+        const late = (s.km != null && s.km < 0) || (s.days != null && s.days < 0);
+        const soon = !late && ((s.km != null && s.km < 1600) || (s.days != null && s.days < 30));
+        return `<div class="setup">${lamp(late ? 'warning' : soon ? 'advisory' : 'ok')}<div><b>${esc(s.name)}</b><span>${esc(parts.join(', '))}</span></div></div>`;
+      }).join('') + `</div><p class="footnote">The car’s own count since its last reset. Glovebox can keep a reminder in step with it.</p>`;
+    }
+    const tests = t.tests || [];
+    if (tests.length) {
+      const near = x => x.passed && x.max > x.min && Math.min(x.value - x.min, x.max - x.value) / (x.max - x.min) < 0.1;
+      const failed = tests.filter(x => !x.passed), close = tests.filter(near);
+      const head = failed.length ? `${failed.length} failed` : close.length ? `${close.length} close to the limit` : 'all passed';
+      const row = x => {
+        const span = x.max - x.min, pos = span > 0 ? Math.max(0, Math.min(100, 100 * (x.value - x.min) / span)) : 50;
+        const st = !x.passed ? 'warning' : near(x) ? 'advisory' : 'ok';
+        return `<article class="finding compact wide">${lamp(st)}<h3>${esc(x.name)}</h3><p class="say">${sig3(x.value)}${x.unit ? ' ' + esc(x.unit) : ''}, allowed ${sig3(x.min)} to ${sig3(x.max)}${!x.passed ? '. Failed.' : near(x) ? '. Passing, but close to the limit.' : ''}</p>
+          <div class="st-bar" aria-hidden="true"><i style="left:${pos.toFixed(1)}%"></i></div></article>`;
+      };
+      html += `<details class="fold"${this.open.tests || failed.length ? ' open' : ''} data-fold="tests"><summary>${icon('chev')}The car’s own tests <small>${tests.length} results, ${head}</small></summary>
+        <p class="footnote">The engine computer tests parts such as the catalytic converter and oxygen sensors while you drive. A result close to its limit is often the first sign of wear, well before a warning light. Read ${known(t.read_at) ? whenIn(t.read_at) : 'on the last drive'}.</p>
+        <div class="sheet">${failed.concat(close, tests.filter(x => x.passed && !near(x))).map(row).join('')}</div></details>`;
+    }
+    return html;
+  },
+  open: { waiting: false, absent: false, tests: false },
   why: {},
   /* What is still missing before CANary can do its whole job. Disappears once both are done. */
   setup(st) {
@@ -618,7 +654,7 @@ const Live = {
         (groups[g] = groups[g] || []).push(s);
       });
       const row = s => `<div class="sig${s.available ? '' : ' na'}" data-id="${esc(s.id)}">
-          <div class="name">${esc(s.name)}<span>${s.available ? esc(s.source) : 'Not reported by this car'}</span></div>
+          <div class="name">${esc(s.name)}<span>${s.available ? esc(s.source) + (s.verified ? ' · confirmed on a real car' : '') : 'Not reported by this car'}</span></div>
           <svg class="spark" viewBox="0 0 150 34" preserveAspectRatio="none" aria-hidden="true"><path class="fillp"/><path class="ln"/></svg>
           <div class="val"></div><button class="what-btn" data-explain="${esc(s.id)}" aria-label="What does ${esc(s.name)} mean?" title="What does this mean?">?</button></div>`;
       order.concat('other').forEach(g => {
@@ -668,6 +704,10 @@ const Codes = {
     let d, db;
     try {
       [d, db] = await Promise.all([api('/api/dtcs'), dtcDb(), guideDb()]);
+      if (d.codes.some(c => c.frame) && !this.names) {
+        const s = await api('/api/signals');
+        this.names = Object.fromEntries(s.signals.map(x => [x.id, x]));
+      }
     } catch (e) {
       return;
     }
@@ -690,14 +730,19 @@ const Codes = {
         const more = g && (g.causes.length || g.check.length)
           ? `<details class="why"><summary>${icon('chev')}What does this mean?</summary>${g.causes.length ? `<div><div class="causes-title">Likely causes, most common first</div><ul class="causes">${g.causes.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}${g.check.length ? `<div><div class="causes-title">What to check first</div><ol class="steps">${g.check.map(x => `<li>${esc(x)}</li>`).join('')}</ol></div>` : ''}${g.urgencyText ? `<p class="urgency u-${esc(g.urgency)}">${esc(g.urgencyText)}</p>` : ''}</details>`
           : g && g.fallback && !t.exact ? `<p class="footnote">${esc(g.fallback)}</p>` : '';
+        const fr = c.frame ? Object.entries(c.frame).filter(([k, v]) => k !== 'code' && v != null) : [];
+        const frame = fr.length ? `<details class="why"><summary>${icon('chev')}Conditions when it was stored</summary><dl class="kv frame">${fr.map(([k, v]) => {
+          const s = (this.names || {})[k] || { name: k, unit: '', dec: 1 };
+          return `<dt>${esc(s.name)}</dt><dd>${esc(val(v, s.unit, s.dec))}</dd>`;
+        }).join('')}</dl></details>` : '';
         return `<div class="code">${lamp(c.kind === 'pending' ? 'advisory' : c.kind === 'permanent' ? 'nodata' : 'warning')}<div class="id">${esc(c.code)}</div>
-          <div class="what">${esc(t.text)}${codeNote(db, c, kind[2])}${more}</div>${pill(kind[0], kind[1])}</div>`;
+          <div class="what">${esc(t.text)}${codeNote(db, c, kind[2])}${more}${frame}</div>${pill(kind[0], kind[1])}</div>`;
       }).join('') + '</div>';
     } else if (d.read_at) {
       html += `<div class="sheet empty" style="margin-top:14px"><h3>No trouble codes</h3>None of the ${mods} control ${plural(mods, 'unit')} CANary asked has a fault stored.</div>`;
     }
     if (d.read_at) html += `<p class="footnote">Asked: ${d.modules.map(esc).join(', ')}.</p>`;
-    html += '<p class="footnote">CANary only reads. It never clears codes, because clearing them also erases what a mechanic needs to find the cause.</p>';
+    html += '<p class="footnote">This page only reads. Codes can be cleared from the Glovebox phone app, with the engine off and after a confirmation, because clearing them also erases what a mechanic needs to find the cause.</p>';
     setHTML(el, html);
   },
 };
@@ -1137,6 +1182,7 @@ const Device = {
       <p>A profile tells CANary what a car can report beyond the standard engine data, and which checks to run. It is picked from the VIN; choose one yourself if the pick is wrong.</p>
       <form class="form" data-form="vehicle">
         <label>Profile<select class="field" name="profile">${opts.join('')}</select></label>
+        <div><label class="check"><input type="checkbox" name="tuned"${S.cfg.tuned ? ' checked' : ''}>The engine has a tune</label><p class="footnote" style="margin-top:4px">Checks on what a tune raises on purpose (boost, ignition timing, knock) then allow for it.</p></div>
         <label>Show values in<select class="field" name="units"><option value="1"${S.cfg.units_imperial ? ' selected' : ''}>Miles, °F and psi</option><option value="0"${S.cfg.units_imperial ? '' : ' selected'}>Kilometres, °C and kPa</option></select></label>
         <div class="actions"><button class="btn primary">Save</button></div>
       </form></div>`;
@@ -1204,9 +1250,30 @@ const Device = {
         <label>Request<input class="field" name="data" value="22 F1 90" required spellcheck="false" autocapitalize="characters"><small>Up to 7 bytes in hex. 22 F1 90 asks for the VIN.</small></label>
         <div class="actions"><button class="btn primary">Send</button></div><div id="dvDiag"></div>
       </form></div>
+      <div class="section"><h2>Find what a control unit answers</h2>
+      <p>For adding readings to a profile. With the ignition on and the engine off, CANary asks one control unit for every identifier in a range (service 22, reads only) and lists the ones that answer. Up to 4096 at a time; that takes a few minutes.</p>
+      <form class="form" data-form="discover">
+        <div class="row"><label>Control unit<input class="field" name="ecu" value="engine" required spellcheck="false"><small>As the profile names it: engine, trans, cluster…</small></label>
+        <label>From<input class="field" name="from" value="F100" required spellcheck="false" autocapitalize="characters"></label>
+        <label>To<input class="field" name="to" value="F1FF" required spellcheck="false" autocapitalize="characters"></label></div>
+        <div class="actions"><button class="btn primary">Start</button><a class="btn small" href="/api/discover" download="canary-discover.json">${icon('down')}Download the results</a></div><div id="dvDiscover"></div>
+      </form></div>
       <div class="section"><h2>System details</h2><div class="actions" style="margin-top:12px"><button class="btn small" data-act="sysinfo">Show details</button></div><dl class="kv" id="dvSys"></dl></div>`;
   },
 };
+
+/* Discovery progress, polled while a search runs. */
+async function showDiscovery() {
+  const out = $('#dvDiscover');
+  if (!out) return;
+  let d;
+  try { d = await api('/api/discover'); } catch (e) { return; }
+  if (!d.running && !d.done) return;
+  const list = (d.found || []).map(x => `<tr><td>${esc(x.did)}</td><td>${x.len}</td><td class="mono-cell">${esc(x.data)}</td></tr>`).join('');
+  setHTML(out, `<p class="footnote">${d.running ? `Asking ${esc(d.ecu)}: ${esc(d.at)} (${d.progress}%)` : d.stopped ? `Stopped at ${esc(d.at)}: ${esc(d.stopped)}` : `Finished ${esc(d.ecu)} ${esc(d.from)} to ${esc(d.to)}`}. ${(d.found || []).length} answered.</p>
+    ${list ? `<div class="scroll-x"><table class="grid"><thead><tr><th>Identifier</th><th>Bytes</th><th>Reply</th></tr></thead><tbody>${list}</tbody></table></div>` : ''}`);
+  if (d.running) setTimeout(showDiscovery, 1500);
+}
 
 /* Device page: forms */
 view.addEventListener('submit', async e => {
@@ -1230,7 +1297,7 @@ view.addEventListener('submit', async e => {
       if (get('api_key')) patch.glovebox.api_key = get('api_key');
       if (await saveConfig(patch, 'Saved. Syncing now')) Device.draw('glovebox');
     } else if (kind === 'vehicle') {
-      if (await saveConfig({ vehicle: { profile: get('profile') }, units_imperial: get('units') === '1' })) {
+      if (await saveConfig({ vehicle: { profile: get('profile') }, units_imperial: get('units') === '1', tuned: f.get('tuned') === 'on' })) {
         S.imperial = get('units') === '1';
         S.meta = null;
         Device.draw('vehicle');
@@ -1245,6 +1312,9 @@ view.addEventListener('submit', async e => {
       else if (await saveConfig({ ui_password: get('ui_password') }, 'Password set')) Device.draw('system');
     } else if (kind === 'name') {
       if (await saveConfig({ device_name: get('device_name') || 'CANary' })) pollStatus();
+    } else if (kind === 'discover') {
+      await api('/api/discover', { body: { ecu: get('ecu'), from: get('from'), to: get('to') } });
+      showDiscovery();
     } else if (kind === 'diag') {
       const out = $('#dvDiag');
       out.innerHTML = '<div class="out">Asking</div>';

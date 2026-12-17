@@ -203,6 +203,8 @@ static void api_signals(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
         cn_jw_kstr(&w, "unit", s->unit);
         cn_jw_kstr(&w, "group", s->group);
         if (s->extended) cn_jw_kbool(&w, "extended", true);
+        if (s->verified) cn_jw_kbool(&w, "verified", true);
+        if (s->service[0]) cn_jw_kstr(&w, "service", s->service);
         cn_jw_kint(&w, "dec", s->dec);
         cn_jw_kstr(&w, "rate", cn_rate_name(s->rate));
         cn_jw_kstr(&w, "source", src_text(e, s, src, sizeof(src)));
@@ -337,6 +339,10 @@ static void api_dtcs(cn_engine *e, cn_api_resp *r)
         cn_jw_kstr(&w, "src", src);
         cn_jw_kint(&w, "ftb", d->ftb);
         cn_jw_kint(&w, "status", d->status);
+        if (e->frame.n && !strcmp(e->frame.code, d->code) && d->kind == CN_DTC_STORED) {
+            cn_jw_key(&w, "frame");
+            cn_json_frame(&e->frame, &w);
+        }
         cn_jw_end_obj(&w);
     }
     cn_jw_end_arr(&w);
@@ -533,6 +539,7 @@ static void api_config_post(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
     lock(e);
     char old_profile[40];
     cn_strlcpy(old_profile, e->cfg.profile, sizeof(old_profile));
+    bool old_tuned = e->cfg.tuned;
     bool ok = cn_config_from_json(&e->cfg, req->body);
     if (ok) {
         e->cfg_gen++;
@@ -540,7 +547,7 @@ static void api_config_post(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
         e->sync.did_connect_sync = false;
         e->sync.last_error[0] = 0;
     }
-    bool profile_changed = strcmp(old_profile, e->cfg.profile) != 0;
+    bool profile_changed = strcmp(old_profile, e->cfg.profile) != 0 || old_tuned != e->cfg.tuned;
     unlock(e);
     if (!ok) {
         fail(r, 400, "settings could not be read");
@@ -694,6 +701,64 @@ static void api_diag(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
     cn_jw_end_obj(&w);
 }
 
+/* Which identifiers a control unit answers: start a search, or see how it is going. */
+static void api_discover_get(cn_engine *e, cn_api_resp *r)
+{
+    cn_jw w;
+    cn_jw_init(&w, &r->body);
+    lock(e);
+    cn_discover *d = &e->discover;
+    cn_jw_obj(&w);
+    cn_jw_kbool(&w, "running", d->running);
+    cn_jw_kbool(&w, "done", d->done);
+    if (d->running || d->done) {
+        char hex[8];
+        cn_jw_kstr(&w, "ecu", e->profile && d->ecu < e->profile->necus ? e->profile->ecus[d->ecu].id : "");
+        snprintf(hex, sizeof(hex), "%04X", d->from);
+        cn_jw_kstr(&w, "from", hex);
+        snprintf(hex, sizeof(hex), "%04X", d->to);
+        cn_jw_kstr(&w, "to", hex);
+        snprintf(hex, sizeof(hex), "%04X", d->cur);
+        cn_jw_kstr(&w, "at", hex);
+        cn_jw_kint(&w, "progress", d->to > d->from ? (long long)(d->cur - d->from) * 100 / (d->to - d->from) : 100);
+        if (d->stopped[0]) cn_jw_kstr(&w, "stopped", d->stopped);
+        cn_jw_key(&w, "found");
+        cn_jw_arr(&w);
+        for (int i = 0; d->found && i < d->nfound; i++) {
+            char did[8], data[52];
+            snprintf(did, sizeof(did), "%04X", d->found[i].did);
+            int n = d->found[i].len < 24 ? d->found[i].len : 24;
+            for (int k = 0; k < n; k++) snprintf(data + k * 2, 3, "%02X", d->found[i].data[k]);
+            data[n * 2] = 0;
+            cn_jw_obj(&w);
+            cn_jw_kstr(&w, "did", did);
+            cn_jw_kint(&w, "len", d->found[i].len);
+            cn_jw_kstr(&w, "data", data);
+            cn_jw_end_obj(&w);
+        }
+        cn_jw_end_arr(&w);
+    }
+    cn_jw_end_obj(&w);
+    unlock(e);
+}
+
+static void api_discover_post(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
+{
+    cJSON *d = cJSON_Parse(req->body ? req->body : "");
+    const cJSON *ecu = cJSON_GetObjectItemCaseSensitive(d, "ecu"), *from = cJSON_GetObjectItemCaseSensitive(d, "from"),
+                *to = cJSON_GetObjectItemCaseSensitive(d, "to");
+    bool ok1 = cJSON_IsString(from), ok2 = cJSON_IsString(to);
+    uint32_t f = ok1 ? cn_parse_u32(from->valuestring, 16, &ok1) : 0, t = ok2 ? cn_parse_u32(to->valuestring, 16, &ok2) : 0;
+    if (!cJSON_IsString(ecu) || !ok1 || !ok2 || f > 0xFFFF || t > 0xFFFF) {
+        fail(r, 400, "send ecu, from and to (hex)");
+    } else {
+        const char *why = cn_discover_start(e, ecu->valuestring, (uint16_t)f, (uint16_t)t);
+        if (why) fail(r, 409, why);
+        else ok_only(r);
+    }
+    cJSON_Delete(d);
+}
+
 static void api_time(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
 {
     cJSON *d = cJSON_Parse(req->body ? req->body : "");
@@ -811,6 +876,28 @@ bool cn_api_handle(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
         api_time(e, req, r);
     } else if (post && !strcmp(p, "diag/request")) {
         api_diag(e, req, r);
+    } else if (get && !strcmp(p, "selftests")) {
+        cn_jw w;
+        cn_jw_init(&w, &r->body);
+        lock(e);
+        cn_jw_obj(&w);
+        cn_jw_kint(&w, "read_at", e->selftests_wall);
+        cn_jw_key(&w, "tests");
+        cn_json_selftests(e, &w);
+        cn_jw_key(&w, "battery");
+        cn_jw_obj(&w);
+        cn_jw_knum(&w, "rest_v", e->bat_rest_v, 2);
+        cn_jw_knum(&w, "crank_v", e->bat_crank_v, 2);
+        cn_jw_knum(&w, "off_h", e->bat_off_h, 1);
+        cn_jw_end_obj(&w);
+        cn_jw_key(&w, "service");
+        cn_json_service(e, &w);
+        cn_jw_end_obj(&w);
+        unlock(e);
+    } else if (get && !strcmp(p, "discover")) {
+        api_discover_get(e, r);
+    } else if (post && !strcmp(p, "discover")) {
+        api_discover_post(e, req, r);
     } else {
         return false; /* let the platform try (Wi-Fi scan, firmware update) before answering 404 */
     }
