@@ -130,6 +130,14 @@ typedef struct cn_platform {
     const char *(*data_dir)(void *ctx);
     int (*storage_info)(void *ctx, uint64_t *total, uint64_t *free_bytes);
     uint32_t (*random32)(void *ctx);
+    /* Optional: an adapter that does ISO-TP itself (an ELM327 in the phone app). When set, requests go
+     * here instead of being framed on can_send/can_recv; the read-only check runs first either way.
+     * request returns the reply's length (a negative reply 7F sid nrc is returned as data, after any
+     * 0x78 "pending" has been waited out) or a CN_ERR_*. request_multi returns how many replies. */
+    int (*request)(void *ctx, const void *addr, const uint8_t *req, int req_len, uint8_t *resp, int resp_cap,
+                   int timeout_ms, uint32_t *resp_id);
+    int (*request_multi)(void *ctx, const void *addr, const uint8_t *req, int req_len, void *out, int max,
+                         int timeout_ms);
 } cn_platform;
 
 /* ───────────────────────────── ISO-TP ───────────────────────────── */

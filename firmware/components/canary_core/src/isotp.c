@@ -202,6 +202,11 @@ int cn_isotp_request(const cn_platform *pf, const cn_addr *a, const uint8_t *req
                      int resp_cap, int timeout_ms, uint32_t *resp_id)
 {
     if (req_len < 1 || !cn_diag_sid_allowed(req[0])) return CN_ERR_DENIED;
+    if (pf->request) {
+        int n = pf->request(pf->ctx, a, req, req_len, resp, resp_cap, timeout_ms, resp_id);
+        if (n >= 3 && resp[0] == 0x7F && resp[1] == req[0]) return CN_ERR_NRC(resp[2]);
+        return n;
+    }
     for (int i = 0; i < SLOTS; i++) s_slots[i].active = false;
     drain(pf);
     int rc = send_request(pf, a, req, req_len);
@@ -249,6 +254,7 @@ int cn_isotp_request_multi(const cn_platform *pf, const cn_addr *a, const uint8_
                            cn_isotp_msg *out, int max, int timeout_ms)
 {
     if (req_len < 1 || !cn_diag_sid_allowed(req[0])) return CN_ERR_DENIED;
+    if (pf->request_multi) return pf->request_multi(pf->ctx, a, req, req_len, out, max, timeout_ms);
     for (int i = 0; i < SLOTS; i++) s_slots[i].active = false;
     drain(pf);
     int rc = send_request(pf, a, req, req_len);

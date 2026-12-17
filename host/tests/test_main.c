@@ -908,6 +908,62 @@ static void test_extras(void)
     rig_stop(&r);
 }
 
+/* An adapter that does ISO-TP itself (the phone's ELM327): requests go to it, after the read-only check. */
+static int s_dlg_calls;
+static int dlg_request(void *ctx, const void *addr, const uint8_t *req, int req_len, uint8_t *resp, int cap, int timeout_ms, uint32_t *rid)
+{
+    (void)ctx; (void)timeout_ms; (void)cap;
+    const cn_addr *a = addr;
+    s_dlg_calls++;
+    if (rid) *rid = a->rx ? a->rx : 0x7E8;
+    if (req[0] == 0x22 && req_len == 3 && req[1] == 0xD1 && req[2] == 0x0D && a->ea && a->ta == 0x60) {
+        const uint8_t r[] = {0x62, 0xD1, 0x0D, 0x00, 0x01, 0x8B, 0x7E};
+        memcpy(resp, r, sizeof r);
+        return sizeof r;
+    }
+    const uint8_t nrc[] = {0x7F, req[0], 0x31};
+    memcpy(resp, nrc, sizeof nrc);
+    return sizeof nrc;
+}
+static int dlg_multi(void *ctx, const void *addr, const uint8_t *req, int req_len, void *out, int max, int timeout_ms)
+{
+    (void)ctx; (void)addr; (void)req_len; (void)timeout_ms;
+    s_dlg_calls++;
+    if (max < 1 || req[0] != 0x01) return 0;
+    cn_isotp_msg *m = out;
+    m->id = 0x7E8;
+    m->len = 6;
+    const uint8_t r[] = {0x41, 0x00, 0xBE, 0x1F, 0xA8, 0x13};
+    memcpy(m->data, r, sizeof r);
+    return 1;
+}
+
+static void test_adapter_requests(void)
+{
+    g_test = "adapter that does ISO-TP itself";
+    cn_platform pf = {.request = dlg_request, .request_multi = dlg_multi};
+    uint8_t resp[64];
+    cn_addr kombi = {.tx = 0x6F1, .rx = 0x660, .ea = true, .ta = 0x60};
+    const uint8_t rd[] = {0x22, 0xD1, 0x0D};
+    s_dlg_calls = 0;
+    CHECK(cn_isotp_request(&pf, &kombi, rd, 3, resp, sizeof resp, 300, NULL) == 7 && resp[0] == 0x62 && resp[5] == 0x8B);
+    const uint8_t other[] = {0x22, 0x12, 0x34};
+    CHECK(cn_isotp_request(&pf, &kombi, other, 3, resp, sizeof resp, 300, NULL) == CN_ERR_NRC(0x31));
+    cn_isotp_msg msgs[2];
+    cn_addr obd = {.tx = 0x7DF};
+    const uint8_t pids[] = {0x01, 0x00};
+    CHECK(cn_isotp_request_multi(&pf, &obd, pids, 2, msgs, 2, 300) == 1 && msgs[0].id == 0x7E8);
+    int before = s_dlg_calls;
+    /* writes never reach the adapter */
+    const uint8_t clear[] = {0x04};
+    const uint8_t write[] = {0x2E, 0xD1, 0x0D, 0x00};
+    const uint8_t reset[] = {0x11, 0x01};
+    CHECK(cn_isotp_request(&pf, &kombi, write, 4, resp, sizeof resp, 300, NULL) == CN_ERR_DENIED);
+    CHECK(cn_isotp_request(&pf, &kombi, reset, 2, resp, sizeof resp, 300, NULL) == CN_ERR_DENIED);
+    CHECK(cn_isotp_request_multi(&pf, &obd, clear, 1, msgs, 2, 300) == CN_ERR_DENIED);
+    CHECK(s_dlg_calls == before);
+}
+
 static void test_clock_and_errors(void)
 {
     g_test = "clock unknown";
@@ -1036,7 +1092,7 @@ static void test_power_loss(void)
 int main(void)
 {
     static void (*const tests[])(void) = {test_util, test_bits_and_dtcs, test_expr, test_profiles, test_monitor_math,
-                                          test_healthy_drive, test_faulty_drive, test_generic_car, test_bmw, test_extras, test_clock_and_errors,
+                                          test_healthy_drive, test_faulty_drive, test_generic_car, test_bmw, test_extras, test_adapter_requests, test_clock_and_errors,
                                           test_power_loss};
     FILE *quiet = freopen("/dev/null", "w", stderr); /* engine log chatter */
     (void)quiet;
