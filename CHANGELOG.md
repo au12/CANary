@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## v0.3.0 — 2026-12-17
+
+CANary talks to the Glovebox phone apps over Bluetooth: its pages on the phone in the car, its drives
+carried to Glovebox through the phone when there is no Wi-Fi, and an alert with sound the moment a
+check turns critical. The SD card becomes optional, and trouble codes can be cleared from the phone
+app only, with the engine off, after a confirmation. Nothing here has been tried in a car yet.
 
 ### Added
 - **Bluetooth for the Glovebox phone app.** The WiCAN Pro advertises a Bluetooth LE service. The
