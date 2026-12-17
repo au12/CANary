@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.2.1 — 2026-12-17
+
+Groundwork for the Glovebox phone app, which can now run CANary's engine with a Bluetooth OBD
+dongle. Nothing changes on a WiCAN Pro apart from one small fix.
+
+### Added
+- **The engine can run on a phone.** A platform can hand requests to an adapter that does ISO-TP
+  itself (an ELM327); the read-only check still runs first, and a test proves writes never reach the
+  adapter.
+- **`send_odometer` setting.** Leaves the odometer out of check-ins where something else already
+  records it (the phone app). On by default.
+
+### Fixed
+- **Self-test results in degrees** no longer have a space before the °.
+
 ## v0.2.0 — 2026-12-17
 
 CANary learns BMW, reads hundreds more values from both family cars, and explains what every
