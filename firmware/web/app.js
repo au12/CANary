@@ -560,7 +560,7 @@ const Health = {
       const row = x => {
         const span = x.max - x.min, pos = span > 0 ? Math.max(0, Math.min(100, 100 * (x.value - x.min) / span)) : 50;
         const st = !x.passed ? 'warning' : near(x) ? 'advisory' : 'ok';
-        return `<article class="finding compact wide">${lamp(st)}<h3>${esc(x.name)}</h3><p class="say">${sig3(x.value)}${x.unit ? ' ' + esc(x.unit) : ''}, allowed ${sig3(x.min)} to ${sig3(x.max)}${!x.passed ? '. Failed.' : near(x) ? '. Passing, but close to the limit.' : ''}</p>
+        return `<article class="finding compact wide">${lamp(st)}<h3>${esc(x.name)}</h3><p class="say">${sig3(x.value)}${x.unit === '°' ? '°' : x.unit ? ' ' + esc(x.unit) : ''}, allowed ${sig3(x.min)} to ${sig3(x.max)}${!x.passed ? '. Failed.' : near(x) ? '. Passing, but close to the limit.' : ''}</p>
           <div class="st-bar" aria-hidden="true"><i style="left:${pos.toFixed(1)}%"></i></div></article>`;
       };
       html += `<details class="fold"${this.open.tests || failed.length ? ' open' : ''} data-fold="tests"><summary>${icon('chev')}The car’s own tests <small>${tests.length} results, ${head}</small></summary>
