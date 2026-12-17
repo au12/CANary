@@ -59,12 +59,12 @@ jobs:
     needs: version
     if: needs.version.outputs.build == 'true'
     runs-on: ${{ matrix.os }}
-    # Linux is what releases are judged by; the macOS build tells contributors on a Mac where they stand.
-    continue-on-error: ${{ matrix.os != 'ubuntu-latest' }}
+    # Linux only: a macOS leg once sat 15 minutes without a runner and was cancelled, which held up the
+    # release. Releases are judged on Linux; the firmware is built for the ESP32 anyway.
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     steps:
       - name: Checkout
         uses: actions/checkout@v7
