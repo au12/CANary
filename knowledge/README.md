@@ -13,8 +13,10 @@ anywhere to produce an explanation, and the same figures always give the same an
 
 After editing, run `python3 knowledge/build_guide.py`. It writes `guide.json` and copies it and
 `guide.js` to `firmware/web/`, where the device serves them. CI fails if the copies are stale.
-Glovebox carries its own copy in `wwwroot/defaults/canary_guide.json` and `wwwroot/js/canary_guide.js`;
-copy them over when the guide changes.
+Glovebox carries a copy of `guide.json` as `wwwroot/defaults/canary_guide.json`, and a C# port of
+`guide.js` in `Logic/Canary/CanaryGuide.cs` (its report is built and printed on the server). Copy
+`guide.json` over when the guide changes; a change to how explanations are worked out has to be
+made in both places.
 
 ## What an entry holds
 
