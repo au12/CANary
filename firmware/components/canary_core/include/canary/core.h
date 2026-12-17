@@ -744,6 +744,9 @@ int cn_clear_codes(cn_engine *e, char *why, size_t why_len, cn_buf *cleared_json
 typedef struct {
     cn_engine *e;
     int (*tx)(void *ctx, const uint8_t *data, int len);
+    /* Optional: keeps one message's pieces together when two tasks send at once (an API reply and an
+       upload through the phone). take = 1 to take it, 0 to give it back. */
+    void (*tx_lock)(void *ctx, int take);
     void *tx_ctx;
     int mtu;
     bool connected, authed;

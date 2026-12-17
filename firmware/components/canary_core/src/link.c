@@ -82,12 +82,14 @@ static int send_msg(cn_link *l, char kind, const void *payload, size_t len)
     if (piece > 509) piece = 509;
     uint8_t buf[512];
     int rc = 0;
+    if (l->tx_lock) l->tx_lock(l->tx_ctx, 1);
     for (size_t off = 0; off < total && rc == 0; off += (size_t)piece) {
         size_t n = total - off < (size_t)piece ? total - off : (size_t)piece;
         buf[0] = off == 0 ? 0x80 : 0x00;
         memcpy(buf + 1, msg + off, n);
         rc = l->tx(l->tx_ctx, buf, (int)n + 1);
     }
+    if (l->tx_lock) l->tx_lock(l->tx_ctx, 0);
     free(msg);
     return rc;
 }

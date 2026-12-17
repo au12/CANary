@@ -13,6 +13,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "host/ble_hs.h"
 #include "host/util/util.h"
@@ -45,7 +46,18 @@ static uint8_t s_addr_type;
 static volatile bool s_subscribed;
 static char s_name[24];
 
+static SemaphoreHandle_t s_tx_mutex;
+
 static void advertise(void);
+
+/* An API reply (link task) and an upload through the phone (sync task) can be sent at the same time;
+   their pieces must not mix. */
+static void tx_lock(void *ctx, int take)
+{
+    (void)ctx;
+    if (take) xSemaphoreTake(s_tx_mutex, portMAX_DELAY);
+    else xSemaphoreGive(s_tx_mutex);
+}
 
 static int tx_piece(void *ctx, const uint8_t *data, int len)
 {
@@ -195,6 +207,8 @@ void ble_start(void)
     if (!g_engine) return;
     s_rx = xQueueCreate(24, sizeof(piece_t));
     cn_link_init(&s_link, g_engine, tx_piece, NULL);
+    s_tx_mutex = xSemaphoreCreateMutex();
+    s_link.tx_lock = tx_lock;
     if (nimble_port_init() != ESP_OK) {
         cn_log(g_engine, 'w', "Bluetooth did not start; the phone app can't connect");
         return;
