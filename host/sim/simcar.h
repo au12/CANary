@@ -55,3 +55,4 @@ double simcar_voltage(simcar *c);
 double simcar_odometer(simcar *c);
 bool simcar_ignition(simcar *c);
 unsigned simcar_frames_seen(simcar *c);
+unsigned simcar_clears(simcar *c);

@@ -42,6 +42,13 @@ static int fz_http(void *ctx, const cn_http_req *req, cn_http_resp *resp)
     return resp->status < 0 ? -1 : 0;
 }
 
+static int sink(void *ctx, const uint8_t *d, int n)
+{
+    (void)ctx;
+    if (n < 1 || n > 512 || !d) abort();
+    return 0;
+}
+
 int LLVMFuzzerInitialize(int *argc, char ***argv)
 {
     char dir[200];
@@ -116,6 +123,28 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n)
     free(path);
     free(query);
     free(body);
+#elif defined(FZ_LINK)
+    /* Bytes from a phone over Bluetooth, signed in or not. Writes still never reach the car: the
+     * engine is never in "ignition on, engine off" here, which clearing codes needs. */
+    static cn_link l;
+    static bool ready;
+    if (!ready) {
+        cn_link_init(&l, g_e, sink, NULL);
+        ready = true;
+    }
+    uint8_t sel = fz_u8(&g_in);
+    cn_link_connected(&l, 23 + (sel & 0x3F) * 8);
+    l.authed = sel & 0x80;
+    while (g_in.n > 0) {
+        uint8_t len = fz_u8(&g_in);
+        size_t take = len % 64 + 1;
+        if (take > g_in.n) take = g_in.n;
+        cn_link_feed(&l, g_in.d, (int)take);
+        g_in.d += take;
+        g_in.n -= take;
+    }
+    cn_link_disconnected(&l);
+    if (g_e->vs == CN_VS_KOEO) abort(); /* would make the clear-codes path reachable; keep the fuzzer honest */
 #elif defined(FZ_SYNC)
     for (int i = 0; i < g_e->ntrips; i++) {
         g_e->trips[i].uploaded_at = 0;

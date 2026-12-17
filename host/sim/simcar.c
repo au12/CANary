@@ -44,6 +44,7 @@ struct simcar {
     int qh, qn;
     pending_t pend[4];
     unsigned frames_seen;
+    unsigned clears; /* service 04 requests that cleared codes */
 };
 
 static double frand(simcar *c)
@@ -406,6 +407,8 @@ void simcar_advance(simcar *c, double t)
 double simcar_voltage(simcar *c) { return c->vbat; }
 double simcar_odometer(simcar *c) { return c->odo; }
 bool simcar_ignition(simcar *c) { return c->ign; }
+unsigned simcar_clears(simcar *c) { return c->clears; }
+
 unsigned simcar_frames_seen(simcar *c) { return c->frames_seen; }
 
 /* ───────────── bus ───────────── */
@@ -692,6 +695,19 @@ static void engine_request(simcar *c, const uint8_t *req, int len, bool function
         out[0] = 0x41;
         out[1] = req[1];
         respond(c, resp_id, fc_id, ext, out, n + 2);
+        return;
+    case 0x04:
+        /* clearing codes works only with the engine stopped, as on most cars */
+        if (c->running) {
+            negative(c, resp_id, ext, 0x04, 0x22);
+            return;
+        }
+        c->cfg.stored_dtcs = "";
+        c->cfg.pending_dtcs = "";
+        c->cfg.mil = false;
+        c->clears++;
+        out[0] = 0x44;
+        respond(c, resp_id, fc_id, ext, out, 1);
         return;
     case 0x03:
     case 0x07:

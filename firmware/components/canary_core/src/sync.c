@@ -214,6 +214,8 @@ char *cn_sync_checkin_json(cn_engine *e)
     }
     cn_jw_key(&w, "service");
     cn_json_service(e, &w);
+    /* lets the person's Glovebox phone app pair with this device without typing the code */
+    cn_jw_kstr(&w, "link_code", e->link_code);
     cn_jw_end_obj(&w);
     unlock(e);
     return cn_buf_take(&b);

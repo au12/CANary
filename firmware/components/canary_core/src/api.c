@@ -872,6 +872,40 @@ bool cn_api_handle(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
             e->format_requested = true;
             ok_only(r);
         }
+    } else if (get && !strcmp(p, "link")) {
+        /* pairing a phone over Bluetooth */
+        cn_jw w;
+        cn_jw_init(&w, &r->body);
+        cn_jw_obj(&w);
+        cn_jw_kstr(&w, "code", e->link_code);
+        cn_jw_kint(&w, "phones", cn_link_phone_count(e));
+        cn_jw_end_obj(&w);
+    } else if (post && !strcmp(p, "link/new-code") && !req->phone_app) {
+        cn_link_forget_phones(e);
+        cn_link_new_code(e);
+        ok_only(r);
+    } else if (post && !strcmp(p, "codes/clear")) {
+        cJSON *d = cJSON_Parse(req->body ? req->body : "");
+        const cJSON *c = cJSON_GetObjectItemCaseSensitive(d, "confirm");
+        bool confirmed = cJSON_IsString(c) && !strcmp(c->valuestring, "clear");
+        cJSON_Delete(d);
+        if (!req->phone_app) {
+            fail(r, 403, "Trouble codes can only be cleared from the Glovebox phone app.");
+        } else if (!confirmed) {
+            fail(r, 400, "Send {\"confirm\":\"clear\"} after the person has confirmed.");
+        } else {
+            char why[160] = "";
+            cn_buf cleared;
+            cn_buf_init(&cleared);
+            if (cn_clear_codes(e, why, sizeof(why), &cleared) != 0) {
+                fail(r, 409, why);
+            } else {
+                cn_buf_puts(&r->body, "{\"ok\":true,\"cleared\":");
+                cn_buf_put(&r->body, cleared.p ? cleared.p : "[]", cleared.len);
+                cn_buf_puts(&r->body, "}");
+            }
+            cn_buf_free(&cleared);
+        }
     } else if (post && !strcmp(p, "time")) {
         api_time(e, req, r);
     } else if (post && !strcmp(p, "diag/request")) {

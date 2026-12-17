@@ -250,6 +250,40 @@ int cn_isotp_request(const cn_platform *pf, const cn_addr *a, const uint8_t *req
     return err ? err : CN_ERR_TIMEOUT;
 }
 
+int cn_isotp_clear_codes(const cn_platform *pf, int timeout_ms)
+{
+    static const uint8_t req[] = {0x04};
+    const cn_addr a = {.tx = 0x7DF};
+    cn_isotp_msg out[8];
+    int n;
+    if (pf->request_multi) {
+        n = pf->request_multi(pf->ctx, &a, req, 1, out, 8, timeout_ms);
+    } else {
+        for (int i = 0; i < SLOTS; i++) s_slots[i].active = false;
+        drain(pf);
+        int rc = send_request(pf, &a, req, 1);
+        if (rc) return rc;
+        n = 0;
+        int64_t deadline = pf->mono_ms(pf->ctx) + timeout_ms;
+        while (pf->mono_ms(pf->ctx) < deadline && n < 8) {
+            cn_can_frame f;
+            int got = pf->can_recv(pf->ctx, &f, 20);
+            if (got <= 0 || f.ext || f.id < 0x7E8 || f.id > 0x7EF || f.dlc < 2) continue;
+            if ((f.data[0] & 0xF0) == 0x00 && f.data[1] == 0x44) {
+                out[n].id = f.id;
+                out[n].len = 1;
+                out[n].data[0] = 0x44;
+                n++;
+            }
+        }
+    }
+    if (n < 0) return n;
+    int ok = 0;
+    for (int i = 0; i < n; i++)
+        if (out[i].len >= 1 && out[i].data[0] == 0x44) ok++;
+    return ok;
+}
+
 int cn_isotp_request_multi(const cn_platform *pf, const cn_addr *a, const uint8_t *req, int req_len,
                            cn_isotp_msg *out, int max, int timeout_ms)
 {

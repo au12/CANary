@@ -435,6 +435,14 @@ int cn_write_file(const char *path, const char *data, size_t len)
     return 0;
 }
 
+/* Compares secrets without stopping at the first difference. */
+bool cn_ct_equal(const char *a, const char *b, size_t n)
+{
+    unsigned char d = 0;
+    for (size_t i = 0; i < n; i++) d |= (unsigned char)(a[i] ^ b[i]);
+    return d == 0;
+}
+
 int cn_mkdirs(const char *path)
 {
     char tmp[200];

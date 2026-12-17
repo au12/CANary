@@ -409,6 +409,7 @@ cn_engine *cn_engine_create(const cn_platform *pf, cn_profile_loader loader, voi
     if (cfg) cn_config_from_json(&e->cfg, cfg);
     free(cfg);
     load_state(e);
+    cn_link_load_code(e);
     e->boot_count++;
     float v = pf->vbat ? pf->vbat(pf->ctx) : NAN;
     e->has_vbat = !isnan(v);

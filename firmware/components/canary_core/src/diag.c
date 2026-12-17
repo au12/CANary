@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "canary/core.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 /* CANary only ever reads. Anything that could change state in the vehicle
@@ -101,4 +102,58 @@ bool cn_extract_bits(const uint8_t *data, int data_len, int bit, int nbits, bool
         *out = (double)v;
     }
     return true;
+}
+
+/* ───────────── the one write: clearing trouble codes ─────────────
+ *
+ * Adam approved one exception to "only reads" (2026-12-16): clearing the stored emissions trouble
+ * codes, from the Glovebox phone app only, with the ignition on and the engine off, after the person
+ * confirmed. It is OBD service 04 to the functional address and nothing else; manufacturer codes in
+ * other control units are not touched. The request is built in cn_isotp_clear_codes, not passed
+ * through the allow-list above, which stays as it is. */
+int cn_clear_codes(cn_engine *e, char *why, size_t why_len, cn_buf *cleared)
+{
+    if (e->pf.lock) e->pf.lock(e->pf.ctx);
+    bool koeo = e->vs == CN_VS_KOEO;
+    cn_jw w;
+    cn_jw_init(&w, cleared);
+    cn_jw_arr(&w);
+    char list[160] = "";
+    for (int i = 0; i < e->ndtcs; i++) {
+        if (e->dtcs[i].kind == CN_DTC_PERMANENT) continue;
+        cn_jw_str(&w, e->dtcs[i].code);
+        if (strlen(list) + 10 < sizeof(list)) {
+            if (list[0]) strcat(list, " ");
+            strcat(list, e->dtcs[i].code);
+        }
+    }
+    cn_jw_end_arr(&w);
+    if (e->pf.unlock) e->pf.unlock(e->pf.ctx);
+    if (!koeo) {
+        cn_strlcpy(why, "Turn the ignition on with the engine off first.", why_len);
+        return -1;
+    }
+    int ok = cn_isotp_clear_codes(&e->pf, 1500);
+    if (ok <= 0) {
+        cn_strlcpy(why, ok == 0 ? "The engine computer did not accept it. Some cars only clear with the engine off and the ignition on for a few seconds."
+                                : "The car did not answer.", why_len);
+        cn_log(e, 'w', "clearing trouble codes failed (%d)", ok);
+        return -1;
+    }
+    cn_log(e, 'w', "trouble codes cleared from the phone app: %s", list[0] ? list : "none were stored");
+    if (e->pf.lock) e->pf.lock(e->pf.ctx);
+    e->codes_cleared_wall = e->pf.wall_s(e->pf.ctx);
+    if (e->trip.active) {
+        cn_buf ev;
+        cn_buf_init(&ev);
+        cn_buf_puts(&ev, "{\"codes\":");
+        cn_buf_put(&ev, cleared->p ? cleared->p : "[]", cleared->len);
+        cn_buf_puts(&ev, "}");
+        char *json = cn_buf_take(&ev);
+        if (json) cn_trip_event(e, "codes_cleared", json);
+        free(json);
+    }
+    e->dtc_phase = 0; /* read them again, to show what is left */
+    if (e->pf.unlock) e->pf.unlock(e->pf.ctx);
+    return 0;
 }

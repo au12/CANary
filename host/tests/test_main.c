@@ -970,6 +970,166 @@ static void test_adapter_requests(void)
     CHECK(s_dlg_calls == before);
 }
 
+/* ───── the phone link ───── */
+
+typedef struct {
+    cn_link *l;
+    uint8_t buf[70000];
+    size_t len, want;
+    char kind;
+    int msgs;
+    bool answer_relay; /* play the phone: answer 'H' with a canned Glovebox reply */
+    char last_relay_url[200];
+} fake_phone;
+
+/* The device sends pieces; the fake phone puts messages back together. */
+static int phone_rx(void *ctx, const uint8_t *d, int n)
+{
+    fake_phone *ph = ctx;
+    if (d[0] & 0x80) ph->len = 0, ph->want = 0;
+    for (int i = 1; i < n; i++) ph->buf[ph->len++] = d[i];
+    if (ph->len >= 5) {
+        ph->want = ((size_t)ph->buf[1] << 24) | ((size_t)ph->buf[2] << 16) | ((size_t)ph->buf[3] << 8) | ph->buf[4];
+        if (ph->len == ph->want + 5) {
+            ph->kind = (char)ph->buf[0];
+            ph->buf[ph->len] = 0;
+            ph->msgs++;
+            if (ph->kind == 'H' && ph->answer_relay) {
+                char *url = (char *)ph->buf + 5;
+                url = strchr(url, '\n') + 1;
+                size_t ul = strcspn(url, "\n");
+                memcpy(ph->last_relay_url, url, ul < 199 ? ul : 199);
+                ph->last_relay_url[ul < 199 ? ul : 199] = 0;
+                const char *reply = "200\n1795500000\n\n\n{\"ok\":true,\"via\":\"phone\"}";
+                uint8_t msg[256];
+                size_t rl = strlen(reply);
+                msg[0] = 0x80;
+                msg[1] = 'h';
+                msg[2] = 0; msg[3] = 0; msg[4] = (uint8_t)(rl >> 8); msg[5] = (uint8_t)rl;
+                memcpy(msg + 6, reply, rl);
+                /* in two pieces, as a small MTU would */
+                cn_link_feed(ph->l, msg, 20);
+                uint8_t rest[256];
+                rest[0] = 0;
+                memcpy(rest + 1, msg + 20, rl + 6 - 20);
+                cn_link_feed(ph->l, rest, (int)(rl + 6 - 20 + 1));
+            }
+        }
+    }
+    return 0;
+}
+
+/* Sends one message from the phone in small pieces. */
+static void phone_send(cn_link *l, char kind, const char *payload, size_t len)
+{
+    uint8_t msg[4096];
+    msg[0] = (uint8_t)kind;
+    msg[1] = (uint8_t)(len >> 24); msg[2] = (uint8_t)(len >> 16); msg[3] = (uint8_t)(len >> 8); msg[4] = (uint8_t)len;
+    memcpy(msg + 5, payload, len);
+    for (size_t off = 0; off < len + 5; off += 17) {
+        uint8_t piece[18];
+        size_t n = len + 5 - off < 17 ? len + 5 - off : 17;
+        piece[0] = off == 0 ? 0x80 : 0;
+        memcpy(piece + 1, msg + off, n);
+        cn_link_feed(l, piece, (int)n + 1);
+    }
+}
+
+static void test_link(void)
+{
+    g_test = "phone link over Bluetooth";
+    simcar_cfg cfg = {.stored_dtcs = "P0301", .mil = true};
+    rig r;
+    rig_start(&r, "link", &cfg, 12, true);
+    CHECK(strlen(r.e->link_code) == 6);
+    static fake_phone ph;
+    memset(&ph, 0, sizeof(ph));
+    cn_link l;
+    cn_link_init(&l, r.e, phone_rx, &ph);
+    ph.l = &l;
+    cn_link_connected(&l, 23);
+
+    /* nothing but pairing before the phone signs in */
+    phone_send(&l, 'A', "GET\n/api/status\n\n\n", 19);
+    CHECK(ph.kind == 'p' && strstr((char *)ph.buf + 5, "no "));
+    /* a wrong code, five times, then even the right one waits a minute */
+    for (int i = 0; i < 5; i++) phone_send(&l, 'P', "code 000000\nabcdefabcdefabcdef12", 34);
+    CHECK(strstr((char *)ph.buf + 5, "no wrong pairing code") != NULL);
+    char pair[80];
+    snprintf(pair, sizeof pair, "code %s\nabcdefabcdefabcdef12", r.e->link_code);
+    phone_send(&l, 'P', pair, strlen(pair));
+    CHECK(strstr((char *)ph.buf + 5, "too many") != NULL);
+    l.code_fail_ms -= 61000;
+    phone_send(&l, 'P', pair, strlen(pair));
+    CHECK(!strncmp((char *)ph.buf + 5, "ok ", 3) && l.authed);
+    CHECK(cn_link_phone_count(r.e) == 1);
+
+    /* the API, its reply split across many small pieces */
+    phone_send(&l, 'A', "GET\n/api/status\n\n\n", 19);
+    CHECK(ph.kind == 'a' && !strncmp((char *)ph.buf + 5, "200\napplication/json\n\n{", 23));
+
+    /* a second connection signs in with the key the phone was given */
+    cn_link_disconnected(&l);
+    cn_link_connected(&l, 185);
+    phone_send(&l, 'P', "key abcdefabcdefabcdef12", 24);
+    CHECK(l.authed);
+    phone_send(&l, 'P', "key abcdefabcdefabcdef99", 24);
+    CHECK(!l.authed);
+    phone_send(&l, 'P', "key abcdefabcdefabcdef12", 24);
+
+    /* the device's uploads go through the phone */
+    ph.answer_relay = true;
+    cn_http_req hr = {.method = "POST", .url = "http://glovebox.local/api/canary/checkin?vehicleId=1", .api_key = "k",
+                      .content_type = "application/json", .body = "{}", .body_len = 2, .timeout_ms = 1000};
+    cn_http_resp hresp;
+    CHECK(cn_link_can_relay(&l));
+    CHECK(cn_link_http(&l, &hr, &hresp) == 0 && hresp.status == 200 && hresp.server_time == 1795500000 && hresp.body && strstr(hresp.body, "phone"));
+    CHECK(!strcmp(ph.last_relay_url, hr.url));
+    free(hresp.body);
+
+    /* clearing codes: only from the phone app, only with the engine off, only once confirmed */
+    cn_api_req web = {.method = "POST", .path = "/api/codes/clear", .body = "{\"confirm\":\"clear\"}", .body_len = 19};
+    cn_api_resp resp;
+    memset(&resp, 0, sizeof resp);
+    CHECK(cn_api_handle(r.e, &web, &resp) && resp.status == 403);
+    cn_buf_free(&resp.body);
+    unsigned clears = simcar_clears(r.car);
+    phone_send(&l, 'A', "POST\n/api/codes/clear\n\n\n{}", 27);
+    CHECK(strstr((char *)ph.buf + 5, "400\n") == (char *)ph.buf + 5);
+    r.e->vs = CN_VS_RUN;
+    phone_send(&l, 'A', "POST\n/api/codes/clear\n\n\n{\"confirm\":\"clear\"}", 44);
+    CHECK(strstr((char *)ph.buf + 5, "409\n") == (char *)ph.buf + 5);
+    CHECK(simcar_clears(r.car) == clears);
+    rig_stop(&r);
+    cn_link_free(&l);
+
+    /* with the ignition on and the engine stopped, the car clears them */
+    simcar_cfg c2 = {.stored_dtcs = "P0301", .mil = true};
+    rig_start(&r, "link-clear", &c2, 12, true);
+    simcar_seg koeo[] = {{15, -1, 0, false}, {900, 0, 0, true}};
+    simcar_script(r.car, koeo, 2, false);
+    rig_run(&r, 20, false);
+    r.e->wake_request = true;
+    rig_run(&r, 60, false);
+    CHECK(r.e->vs == CN_VS_KOEO);
+    cn_api_req app = {.method = "POST", .path = "/api/codes/clear", .body = "{\"confirm\":\"clear\"}", .body_len = 19, .phone_app = true};
+    memset(&resp, 0, sizeof resp);
+    CHECK(cn_api_handle(r.e, &app, &resp) && resp.status == 200 && resp.body.p && strstr(resp.body.p, "P0301"));
+    cn_buf_free(&resp.body);
+    CHECK(simcar_clears(r.car) == 1 && r.e->codes_cleared_wall > 0);
+    r.e->last_ui_ms = r.h->vt_ms;
+    rig_run(&r, 90, false);
+    int stored = 0;
+    for (int i = 0; i < r.e->ndtcs; i++) stored += r.e->dtcs[i].kind == CN_DTC_STORED;
+    CHECK(stored == 0);
+    /* a new pairing code forgets every phone, and is refused from the phone itself */
+    cn_api_req fromapp = {.method = "POST", .path = "/api/link/new-code", .phone_app = true};
+    memset(&resp, 0, sizeof resp);
+    CHECK(!cn_api_handle(r.e, &fromapp, &resp) || resp.status == 404);
+    cn_buf_free(&resp.body);
+    rig_stop(&r);
+}
+
 static void test_clock_and_errors(void)
 {
     g_test = "clock unknown";
@@ -1098,7 +1258,7 @@ static void test_power_loss(void)
 int main(void)
 {
     static void (*const tests[])(void) = {test_util, test_bits_and_dtcs, test_expr, test_profiles, test_monitor_math,
-                                          test_healthy_drive, test_faulty_drive, test_generic_car, test_bmw, test_extras, test_adapter_requests, test_clock_and_errors,
+                                          test_healthy_drive, test_faulty_drive, test_generic_car, test_bmw, test_extras, test_adapter_requests, test_link, test_clock_and_errors,
                                           test_power_loss};
     FILE *quiet = freopen("/dev/null", "w", stderr); /* engine log chatter */
     (void)quiet;
