@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Bluetooth for the Glovebox phone app.** The WiCAN Pro advertises a Bluetooth LE service. The
+  app shows CANary's pages over it in the car, and when CANary has no Wi-Fi its drives and check-ins
+  go to Glovebox through the phone. Pairing uses a 6-digit code from **Device > Phone app**, which
+  Glovebox hands to the owner's phone by itself once CANary has checked in over Wi-Fi. See
+  [docs/phone-link.md](docs/phone-link.md).
+- **Clearing trouble codes, from the phone app only.** The one thing CANary will ever send that
+  changes the car: OBD service 04, only from the Glovebox app, only with the ignition on and the
+  engine off, and only after a confirmation on the Codes page. It is refused from the device's own
+  web page and never happens on its own. The app adds a note to the car's history in Glovebox.
+
 ## v0.2.1 — 2026-12-17
 
 Groundwork for the Glovebox phone app, which can now run CANary's engine with a Bluetooth OBD

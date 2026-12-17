@@ -700,7 +700,7 @@ const Codes = {
     this.tick();
   },
   async tick() {
-    if (!S.st) return;
+    if (!S.st || (this.hold && Date.now() < this.hold)) return; /* a question or a result about clearing is showing */
     let d, db;
     try {
       [d, db] = await Promise.all([api('/api/dtcs'), dtcDb(), guideDb()]);
@@ -742,8 +742,33 @@ const Codes = {
       html += `<div class="sheet empty" style="margin-top:14px"><h3>No trouble codes</h3>None of the ${mods} control ${plural(mods, 'unit')} CANary asked has a fault stored.</div>`;
     }
     if (d.read_at) html += `<p class="footnote">Asked: ${d.modules.map(esc).join(', ')}.</p>`;
-    html += '<p class="footnote">CANary only reads. It never clears codes, because clearing them also erases what a mechanic needs to find the cause.</p>';
+    const clearable = d.codes.filter(c => c.kind !== 'permanent');
+    if (window.CANARY_APP && clearable.length) {
+      html += `<div class="section clear-codes"><h2>Clear codes</h2>
+        <p>Only after the fault is fixed. Clearing erases what a mechanic needs to find the cause, turns the check engine light off until the fault comes back, and resets the car's emissions readiness, so it fails an inspection for the next few days of driving. Permanent codes stay until the car has re-tested itself.</p>
+        <p class="muted">Switch the ignition on with the engine off. Glovebox notes it in the car's history.</p>
+        <div class="actions" id="cdClear"><button class="btn small" type="button" data-act="codes-clear">Clear ${clearable.length} ${plural(clearable.length, 'code')}…</button></div></div>`;
+    } else {
+      html += `<p class="footnote">${window.CANARY_APP ? 'Codes can be cleared here once the car has stored one.' : 'CANary only reads. Codes can only be cleared from the Glovebox phone app, with the engine off, because clearing them also erases what a mechanic needs to find the cause.'}</p>`;
+    }
     setHTML(el, html);
+  },
+  async clear(step) {
+    const box = $('#cdClear');
+    if (!box) return;
+    this.hold = Date.now() + (step === 'ask' ? 60000 : 20000);
+    if (step === 'ask') {
+      box.innerHTML = `<div class="out">Clear the codes now? This can't be undone. <span class="actions" style="display:inline-flex;margin-left:8px"><button class="btn small danger" type="button" data-act="codes-clear-yes">Clear them</button><button class="btn small" type="button" data-act="codes-clear-no">Keep them</button></span></div>`;
+      return;
+    }
+    box.innerHTML = '<div class="out">Clearing…</div>';
+    try {
+      const r = await api('/api/codes/clear', { body: { confirm: 'clear' }, timeout: 15000 });
+      const n = (r.cleared || []).length;
+      box.innerHTML = `<div class="out">Cleared${n ? ` ${r.cleared.map(esc).join(', ')}` : ''}. CANary reads the codes again to show what is left.</div>`;
+    } catch (e) {
+      box.innerHTML = `<div class="out">${esc(e.message || 'It did not work.')}</div>`;
+    }
   },
 };
 
@@ -1441,6 +1466,13 @@ view.addEventListener('click', async e => {
       const word = { yes: 'Yes', no: 'No', unknown: 'Not tried yet' };
       $('#dvSupport').innerHTML = `<table class="grid"><thead><tr><th>Control unit</th><th>Request</th><th>Answered</th><th>Used for</th><th>Good</th><th>Failed</th></tr></thead><tbody>${d.requests.map(r => `<tr><td>${esc(r.ecu)}</td><td>${esc(r.service)} ${esc(r.code)}</td><td>${word[r.supported] || esc(r.supported)}</td><td>${r.signals.map(esc).join(', ')}</td><td>${r.ok}</td><td>${r.errors}</td></tr>`).join('')}</tbody></table>`;
       b.textContent = 'Refresh the table';
+    } else if (act === 'codes-clear') {
+      Codes.clear('ask');
+    } else if (act === 'codes-clear-yes') {
+      Codes.clear('go');
+    } else if (act === 'codes-clear-no') {
+      Codes.hold = 0;
+      Codes.tick();
     } else if (act === 'link-new') {
       if (!confirm('Make a new pairing code? Every paired phone has to pair again.')) return;
       await api('/api/link/new-code', { method: 'POST' });
