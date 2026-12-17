@@ -149,17 +149,21 @@ CI fails if it is out of date.
 
 ## Releases
 
-A release is cut by changing `firmware/version.txt` on `main`. The Release workflow then
-builds the firmware, takes the notes from the matching `## <version>` section of
-`CHANGELOG.md`, and publishes `v<version>` with:
+CI runs only for releases: no workflow runs on pull requests or ordinary pushes. A release is one
+commit on `main` titled `vX.Y.Z: summary` that changes `firmware/version.txt` and adds a
+`## vX.Y.Z — YYYY-MM-DD` section at the top of `CHANGELOG.md`. The Build and release workflow
+then runs the engine tests, the soak and the firmware build, makes the tag and publishes `vX.Y.Z`
+with the changelog section as its notes and these files:
 
 - `canary-wican-pro-<version>.bin`, the image for the update page
 - `canary-wican-pro-<version>-usb.bin`, bootloader, partition table and image in one file for
   flashing at address `0x0`
 - `SHA256SUMS`
 
-Write the changelog section before changing the version; the workflow fails without it.
-Versions below 1.0 and versions with a suffix (`0.3.0-rc1`) are published as pre-releases.
+Write the changelog section in the same commit; the workflow fails without it. Versions below 1.0
+and versions with a suffix (`0.3.0-rc1`) are published as pre-releases. To test and build between
+releases, start the workflow by hand (Actions, Build and release, Run workflow). A chat or script
+never pushes a tag: CI makes it.
 
 ## Conventions
 

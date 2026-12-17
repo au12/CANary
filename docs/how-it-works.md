@@ -95,6 +95,25 @@ cold is not judged on its fuel trims.
 Checks start afresh with every drive. The device's Health page shows the latest drive;
 Glovebox combines the week.
 
+## What the car says about itself
+
+Besides live readings, CANary reads what the car keeps about itself, each at a moment when it
+costs the car nothing:
+
+- **Self-tests (OBD service 06).** Three minutes into a drive, once per drive, it asks which
+  results the engine computer has and reads each: catalytic converter efficiency, oxygen sensor
+  response, EGR and more, each with the limits the maker set. A result that passes but sits within
+  a tenth of its range from a limit is marked: that is often how a tired catalytic converter shows
+  up months before the warning light.
+- **Freeze frames (service 02).** After a stored engine code is first read, it reads the
+  conditions saved with it: engine speed, road speed, load, temperatures and fuel trims.
+- **Battery health.** The adapter samples the supply voltage five times a second while the car is
+  off and the ignition is coming on. When the engine starts, the lowest point of the dip is the
+  starting voltage, and the highest reading in the seconds before is the resting voltage, counted
+  only if the car stood four hours or more (before that the battery still holds surface charge).
+- **Service counters.** A profile can mark readings as the car's own service countdown (BMW's oil
+  and spark plug service). They go to Glovebox with each check-in.
+
 ## Drives
 
 A drive begins when the engine starts and ends when the ignition goes off. Everything the car

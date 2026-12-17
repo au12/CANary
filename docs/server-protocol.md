@@ -62,7 +62,18 @@ The body describes the device and the car as they are now. A server uses what it
 ```
 
 `odometer_km` is always kilometres; `odometer_time` is when it was read. `findings` and
-`dtcs` have the same shape as in a drive's [summary](log-format.md#the-summary-json).
+`dtcs` have the same shape as in a drive's [summary](log-format.md#the-summary-json); a stored engine
+code may carry `frame`, the conditions when it was set.
+
+Since 0.2.0 the check-in can also carry, when the device has them:
+
+| Field | Meaning |
+| --- | --- |
+| `selftests`, `selftests_time` | The car's own self-test results (OBD service 06): `name`, `value`, `min`, `max`, `unit`, `passed`, plus `mid` and `tid` |
+| `battery` | `rest_v` (before the last start, after standing four hours or more), `crank_v` (lowest while starting), `off_h` (how long it stood) |
+| `service` | The car's own service counters: `item` (`oil`, `spark_plugs`), `name`, and `km` and/or `days` left; negative is overdue |
+
+A drive's recording has a `selftests` event with the same results when they were read on that drive.
 
 Reply:
 

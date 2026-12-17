@@ -1,28 +1,59 @@
 # Changelog
 
-## Unreleased
+## v0.2.0 — 2026-12-17
 
+CANary learns BMW, reads hundreds more values from both family cars, and explains what every
+reading and finding means. It also reads what the car says about itself: its own self-test
+results, the conditions saved with a fault, battery health and, on BMWs, how far it is to the next
+service. Everything new is tested against a simulated car only; only the 435i's odometer is
+confirmed on a real one.
+
+### Added
 - **BMW F-series, starting with the N55.** The engine now speaks BMW's way of addressing control
   units, and there are profiles for the 335i and 435i: about 300 engine-computer readings, the
   cluster's odometer, trouble codes from nine control units and six checks (ignition timing
   cylinder to cylinder, misfires, valve timing, low-side fuel pressure, oil pressure,
-  transmission temperature). Tested against a simulated car only.
-- **"What does this mean?"** A **?** beside every reading on the Live page explains it: what it
-  measures, what is normal, how this engine run compares, the likely causes with the most common
-  first, and what to check first. Findings and trouble codes gain the same "what to check first"
-  and how soon. The guide covers 103 readings, every check and the common trouble codes; it works
-  offline and lives in `knowledge/`.
-- **The hundreds of imported readings are folded away** on the Live page in one group, and found
-  by searching.
-- **The simulator can be a BMW:** `canary-sim --scenario bmw`.
-- **Readings by the hundred.** `tools/obdb_import.py` imports a whole model's readings from the
-  OBDb community database as a profile layer. A profile can now hold 1,200 readings.
+  transmission temperature).
 - **The Tiguan has about 500 more readings:** the eight-speed automatic (torque converter slip,
   gear, fluid temperature, lock-up state), brakes, all-wheel drive, battery management, climate
   and the instrument cluster. Two new checks watch the transmission: fluid temperature, and
   torque converter slip at a steady cruise. Their limits are first values.
+- **"What does this mean?"** A **?** beside every reading on the Live page explains it: what it
+  measures, what is normal, how this engine run compares, the likely causes with the most common
+  first, and what to check first. Findings and trouble codes gain the same "what to check first"
+  and how soon. The guide covers 107 readings, every check and the common trouble codes; it works
+  offline and lives in `knowledge/`.
+- **The car's own tests.** Once a drive, after three minutes, CANary reads the results of the
+  tests the engine computer runs on its catalytic converter, oxygen sensors and more (OBD
+  service 06). Health lists them against their limits and marks a result that passes but sits
+  close to a limit, which is often the first sign of wear, long before a warning light.
+- **The conditions when a fault was stored.** For a stored engine code, the freeze frame (engine
+  speed, road speed, temperatures, fuel trims at the moment it was set) appears under the code.
+- **Battery health.** CANary watches the voltage around each start: the dip while the starter
+  turns (the clearest early sign of a weak battery) and, after the car has stood four hours, the
+  resting voltage. Two new checks warn before a battery leaves you stranded.
+- **The car's service countdown.** On the N55, the car's own oil and spark plug service counters
+  are read and sent with each check-in, so Glovebox can keep a reminder in step.
+- **"The engine has a tune"** (Device > Vehicle profile). Checks on what a tune raises on purpose
+  (boost, ignition timing, knock) then use wider limits, and the drive tells Glovebox it was
+  judged that way.
+- **Find what a control unit answers** (Device > Advanced). With the ignition on and the engine
+  off, CANary asks one control unit for every identifier in a range, reads only, and lists the
+  ones that answer: the first step in adding readings for a new car.
+- **Readings confirmed on a real car are marked** on the Live page. The first is the 435i's
+  odometer.
+- **Readings by the hundred.** `tools/obdb_import.py` imports a whole model's readings from the
+  OBDb community database as a profile layer. A profile can now hold 1,200 readings.
+- **The simulator can be a BMW:** `canary-sim --scenario bmw`. The worn scenario now also has a
+  tired catalytic converter and a weak battery.
 
-## 0.1.3
+### Changed
+- **The hundreds of imported readings are folded away** on the Live page in one group, and found
+  by searching.
+- **Releases follow the same model as Glovebox:** CI runs only when the version changes (or by
+  hand), and a release is a commit that bumps `firmware/version.txt`.
+
+## v0.1.3 — 2026-11-28
 
 Long-running stability: things that would only show up after weeks or months unattended.
 Install it in place of 0.1.2.
@@ -41,7 +72,7 @@ Install it in place of 0.1.2.
 - More files can be open on the card at once (downloads and charts while recording).
 - New: `canary-soak`, months of simulated use in a few minutes (see docs/development.md).
 
-## 0.1.2
+## v0.1.2 — 2026-11-28
 
 Fixes found by fuzzing (feeding the device and Glovebox millions of random and damaged inputs).
 Install it in place of 0.1.1.
@@ -55,7 +86,7 @@ Install it in place of 0.1.1.
   reading dated 1970 when the clock is not set yet.
 - New: fuzzing harnesses in `host/fuzz` (see docs/development.md).
 
-## 0.1.1
+## v0.1.1 — 2026-11-28
 
 Fixes from a full review before the first drive. Install it in place of 0.1.0
 (`canary-wican-pro-0.1.1.bin` on the stock **System** tab, or **Device > System** on CANary).
@@ -71,7 +102,7 @@ Fixes from a full review before the first drive. Install it in place of 0.1.0
 - A request that collides with another module on a busy bus is retried.
 - Power page: the unused "sleep below" setting is gone; "wake above" is kept within 12.8–14.4 V.
 
-## 0.1.0
+## v0.1.0 — 2026-11-23
 
 The first public build. It runs and is tested against a simulated car and builds for the
 WiCAN Pro, but has not yet completed a drive in a real one. Treat it as a preview: the

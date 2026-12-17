@@ -31,6 +31,7 @@ Most engine problems show up in the data long before a warning light does: boost
 - **"What does this mean?"** Tap **?** beside any reading for what it measures, what is normal, how
   your car compares, the likely causes and what to check first. It works offline. See
   [knowledge/README.md](knowledge/README.md).
+- **What the car says about itself.** The engine computer's own self-test results against their limits (a pass that sits close to a limit is often the first sign of wear), the conditions saved with a fault, battery health around each start, and on BMWs the car's own service countdown.
 - **Every drive recorded** to the SD card: all readings, as fast as the car answers. Open a drive on the device to chart any of them.
 - **Glovebox keeps the long view.** Whenever the car is back on your Wi-Fi the device sends the odometer reading and uploads the drives recorded since last time. Glovebox analyses them again itself and builds a weekly report with trends. A week after a drive is safely uploaded, the device frees the space.
 - **Its own web page, no app and no cloud.** Open `http://canary.local` from a phone or a computer. Nothing leaves your network.
@@ -48,7 +49,7 @@ Thirteen checks need nothing but standard OBD-II and run on any car that reports
 | **Valve timing** | Learned cam offsets on the intake and exhaust side (how a stretching timing chain shows up on earlier EA888 engines; see the note in [the reference](docs/checks.md#intake-cam-adaptation)), cam timing not following its target |
 | **Fuel delivery** | High-pressure rail below target, low-side pressure low |
 | **Cooling and oil** | Running hot, slow to warm up (thermostat), oil temperature |
-| **Electrical** | Charging voltage low, charging voltage too high |
+| **Electrical** | Charging voltage low, charging voltage too high, battery sagging while starting, battery low after standing |
 | **Exhaust and self-tests** | Catalyst temperature, trouble codes cleared recently |
 
 Every limit, the driving conditions each check waits for and where the numbers come from are in [docs/checks.md](docs/checks.md).
@@ -76,9 +77,9 @@ Without Glovebox the device still does everything on its own page. Pointed at a 
 | Profile | Covers | Status |
 | --- | --- | --- |
 | Generic OBD-II | Any car with OBD-II over CAN: every car sold in the US since model year 2008, and most European cars from the mid-2000s on. The car is asked which standard readings it supports. | Follows SAE J1979. Tested against the simulator. |
-| Volkswagen Tiguan (2018+, 2.0 TSI) | Everything above, plus about 500 readings imported from OBDb in `main` (automatic transmission, brakes, all-wheel drive, battery management, climate), EA888 Gen 3 engine readings (per-cylinder knock and misfires, cam adaptation, rail and low-side fuel pressure, boost target), the instrument cluster's odometer and trouble codes from nine control units. Chosen automatically from the VIN. | The development car. Identifiers from the OBDb community database; on-car confirmation in progress. |
+| Volkswagen Tiguan (2018+, 2.0 TSI) | Everything above, plus about 500 readings imported from OBDb (automatic transmission, brakes, all-wheel drive, battery management, climate), EA888 Gen 3 engine readings (per-cylinder knock and misfires, cam adaptation, rail and low-side fuel pressure, boost target), the instrument cluster's odometer and trouble codes from nine control units. Chosen automatically from the VIN. | The development car. Identifiers from the OBDb community database; on-car confirmation in progress. |
 | Other Volkswagen, Audi, Škoda and SEAT on the MQB platform | Control-unit addresses, odometer and trouble codes from the shared MQB profile, with generic engine checks. | Untested. |
-| BMW 335i and 435i (F30, F32, F36) with the N55 | Everything in the generic profile, plus about 300 engine-computer readings (per-cylinder ignition timing and misfires, oil pressure and temperature, cam positions, rail and low-side fuel pressure, the battery sensor), the instrument cluster's odometer and trouble codes from nine control units. Six checks of its own. | Not released yet (in `main`). Runs against a simulated car. The odometer identifier is confirmed on a 2016 435i; nothing else is. |
+| BMW 335i and 435i (F30, F32, F36) with the N55 | Everything in the generic profile, plus about 300 engine-computer readings (per-cylinder ignition timing and misfires, oil pressure and temperature, cam positions, rail and low-side fuel pressure, the battery sensor), the instrument cluster's odometer and trouble codes from nine control units. Six checks of its own. | Since 0.2.0. Runs against a simulated car. The odometer identifier is confirmed on a 2016 435i; nothing else is. |
 | Other BMW F-series | Control-unit addresses, odometer and trouble codes from the shared base, with generic engine checks. | Untested. |
 
 A car is described by a profile: a JSON file that lists what to ask for, how to decode the answer and what to check. Profiles build on each other, so a new model usually needs a few lines. See [docs/profiles.md](docs/profiles.md).
@@ -123,16 +124,17 @@ The details are in [docs/how-it-works.md](docs/how-it-works.md).
 
 ## What is tested and what is not
 
-Tested, on every change:
+Tested, for every release:
 
-- The whole engine (bus protocol, polling, checks, trip recording, upload, power decisions) runs unmodified on a desktop against a simulated car, with more than 400 automated checks over whole simulated drives.
-- The web interface, by a scripted browser clicking through every page.
+- The whole engine (bus protocol, polling, checks, trip recording, upload, power decisions) runs unmodified on a desktop against a simulated car, with more than 600 automated checks over whole simulated drives.
+- The web interface is served by the simulator after two simulated days of driving. Pages are checked by hand in a browser at phone and desktop sizes; there is no scripted browser test yet.
 - The full path from device to Glovebox: a simulated fortnight of driving uploaded over the real protocol, analysed by the server and compared with the device's own verdicts.
 - The firmware builds for the WiCAN Pro without warnings.
 
 Not yet:
 
-- **A real car.** The first on-car trial is the next step. Until then, treat the Volkswagen-specific readings and their scaling as unconfirmed.
+- **A real car.** The first on-car trial is the next step. Until then, treat the Volkswagen- and BMW-specific readings, their scaling and the self-test, freeze-frame and battery readings as unconfirmed. Readings confirmed on a car are marked on the Live page.
+- **A tuned engine's limits.** The wider limits behind "The engine has a tune" are first values.
 - **The hardware drivers on the device itself:** SD card, clock, status light, sleep and wake. They follow MeatPi's published pin map and schematic.
 - **Current draw while asleep.** Not measured. If the car will stand for weeks, unplug the device until this is known.
 

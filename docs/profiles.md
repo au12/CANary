@@ -124,6 +124,8 @@ The EA888 profile adds the engine computer's own identifiers in front, in one li
 | `min`, `max` | A decoded value outside this range is thrown away as implausible |
 | `log` | `false` keeps the signal out of recordings |
 | `tier` | `"extended"` marks a reading that is recorded and shown but that no check uses. Imported readings carry it. |
+| `service` | `{"item": "oil", "name": "Oil service", "measures": "distance"}` marks one of the car's own service counters (`measures` is `distance` in km, or `days`). It is sent in the check-in so Glovebox can keep a reminder in step. |
+| `verified` | The cars this reading was confirmed on, as text: `["2016 BMW 435i xDrive Gran Coupe"]`. The Live page marks it. |
 | `about` | A sentence on what the reading is, where the name does not say enough |
 | `values` | For a reading that is a state rather than a quantity: what each number means |
 | `src` | Where to get it; the first source the car answers is used |
@@ -134,7 +136,7 @@ The EA888 profile adds the engine computer's own identifiers in front, in one li
 | --- | --- |
 | `{ "obd": "0C" }` | Standard reading (service 01), PID in hex. Add `"ecu"` to ask one control unit instead of all. |
 | `{ "uds": "2025", "ecu": "engine" }` | Manufacturer reading (service 22), identifier in hex, from the named control unit |
-| `{ "device": "vbat" }` | Measured by the adapter itself: `vbat` (supply voltage) or `trip_time` (seconds since the drive began) |
+| `{ "device": "vbat" }` | Measured by the adapter itself: `vbat` (supply voltage), `trip_time` (seconds since the drive began), `rest_v` (battery before the last start, after standing four hours) or `crank_v` (lowest voltage while starting) |
 | `{ "calc": "stft_b1 + ltft_b1" }` | Calculated from other signals with an [expression](#expressions) |
 
 Decoding, for `obd` and `uds`:
@@ -185,6 +187,12 @@ Decoding, for `obd` and `uds`:
 | `detail` | What it means, in a few sentences |
 | `causes` | The usual suspects, likeliest first |
 | `low` | For a check that can fail in both directions: `alert`, `summary`, `detail` and `causes` for the `lt`/`le` side |
+
+### For a tuned engine
+
+A check can carry `"tuned": { … }`: keys that replace its own when the owner has ticked "The
+engine has a tune", usually wider `levels`. The resolved profile then says `"tuned": true`, so
+Glovebox judges the drives the same way.
 
 ### Statistics
 

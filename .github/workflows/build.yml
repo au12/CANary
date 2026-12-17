@@ -1,23 +1,63 @@
-name: Build and test
+name: Build and release
 
+# CI runs for releases only, not for pull requests or ordinary pushes. A release always changes
+# firmware/version.txt (the version bump), so other pushes to main don't start this workflow at all;
+# one that changes the version file or CHANGELOG.md without a new version stops after the Version job.
+# Run it by hand (Actions, Build and release, Run workflow) to test and build the firmware in between;
+# a run started by hand on main whose version has no release yet releases it.
 on:
   push:
     branches: ["main"]
-  pull_request:
+    paths: ["firmware/version.txt", "CHANGELOG.md"]
   workflow_dispatch:
-  workflow_call:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Never cancel a run on main: a later push there must not cut a release short.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
+  # A version with no tag yet, on main, is a release: everything is built and tested, then the
+  # tag and the GitHub release are made with the firmware attached.
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      release: ${{ steps.v.outputs.release }}
+      build: ${{ steps.v.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="$(tr -d '[:space:]' < firmware/version.txt)"
+          if ! printf '%s' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+            echo "::error::firmware/version.txt must hold a version like 1.2.3, found '$v'."; exit 1
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          release=false
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$v" >/dev/null 2>&1; then release=true; fi
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          build=$release
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then build=true; fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "Version $v, release: $release"
+          if [ "$release" = true ] && ! grep -q "^## v$v " CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## v$v' section. Add the release notes before changing the version."; exit 1
+          fi
+
   # The whole engine, run through simulated drives on a desktop.
   engine:
     name: Engine tests (${{ matrix.os }})
+    needs: version
+    if: needs.version.outputs.build == 'true'
     runs-on: ${{ matrix.os }}
     # Linux is what releases are judged by; the macOS build tells contributors on a Mac where they stand.
     continue-on-error: ${{ matrix.os != 'ubuntu-latest' }}
@@ -62,6 +102,8 @@ jobs:
 
   firmware:
     name: Firmware (${{ matrix.board }})
+    needs: version
+    if: needs.version.outputs.build == 'true'
     runs-on: ubuntu-latest
     container: espressif/idf:v5.5.1
     strategy:
@@ -109,3 +151,38 @@ jobs:
           name: canary-firmware-wican-pro
           path: dist/
           if-no-files-found: error
+
+  release:
+    name: Release
+    needs: [version, engine, firmware]
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download firmware
+        uses: actions/download-artifact@v8
+        with:
+          name: canary-firmware-wican-pro
+          path: dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          awk -v h="## v$VERSION " 'index($0, h) == 1 { found = 1; next } /^## / { if (found) exit } found' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then echo "::error::No release notes for v$VERSION"; exit 1; fi
+          for f in "dist/canary-wican-pro-$VERSION.bin" "dist/canary-wican-pro-$VERSION-usb.bin" dist/SHA256SUMS; do
+            [ -s "$f" ] || { echo "::error::$f is missing"; exit 1; }
+          done
+          # Below 1.0, and with a suffix (0.3.0-rc1), a release is a pre-release.
+          case "$VERSION" in
+            0.*|*-*) kind="--prerelease" ;;
+            *)       kind="--latest" ;;
+          esac
+          gh release create "v$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "CANary $VERSION" --notes-file release-notes.md $kind
+          echo "Published v$VERSION at $GITHUB_SHA"

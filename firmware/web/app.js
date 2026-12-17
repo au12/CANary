@@ -742,7 +742,7 @@ const Codes = {
       html += `<div class="sheet empty" style="margin-top:14px"><h3>No trouble codes</h3>None of the ${mods} control ${plural(mods, 'unit')} CANary asked has a fault stored.</div>`;
     }
     if (d.read_at) html += `<p class="footnote">Asked: ${d.modules.map(esc).join(', ')}.</p>`;
-    html += '<p class="footnote">This page only reads. Codes can be cleared from the Glovebox phone app, with the engine off and after a confirmation, because clearing them also erases what a mechanic needs to find the cause.</p>';
+    html += '<p class="footnote">CANary only reads. It never clears codes, because clearing them also erases what a mechanic needs to find the cause.</p>';
     setHTML(el, html);
   },
 };

@@ -17,7 +17,9 @@ Values are in the profile's units (metric), whatever the page is set to show.
 | `GET /api/live` | The current value of every signal: `{"state": "running", "v": {"rpm": 2250, "speed": 45, …}}`. Cheap; made for polling once or twice a second. |
 | `GET /api/signals` | Every signal of the profile: name, unit, group, rate, where it comes from, whether this car reports it, and its current, lowest, highest and average value. With `?hist=1`, a few minutes of history per signal. |
 | `GET /api/findings` | Every check: verdict, figure, sentence, limits, what it is waiting for |
-| `GET /api/dtcs` | Trouble codes, when they were last read, and which control units were asked |
+| `GET /api/dtcs` | Trouble codes, when they were last read, and which control units were asked. A stored engine code carries `frame`: the conditions when it was set, by reading id. |
+| `GET /api/selftests` | The car's own self-test results (OBD service 06) from the last drive: name, value, limits, unit and whether it passed; the battery's resting and starting voltage; and the car's own service counters (`service`: item, name, `km` and/or `days` left) |
+| `GET /api/discover` | How a search for identifiers is going, and what answered (see below) |
 | `GET /api/trips` | Recorded drives, newest first |
 | `GET /api/trips/{id}` | A drive's [summary](log-format.md#the-summary-json) |
 | `GET /api/trips/{id}/log` | A drive's [raw recording](log-format.md#the-recording-cnl) |
@@ -105,6 +107,14 @@ and `unavailable` (the car does not report something the check needs; `why` name
 `power.wake_voltage` is kept between 12.8 and 14.4 V. `wifi.ap_mode` is `0` to run the device's own network only when no known network is in range
 and `1` to keep it on. `vehicle.profile` is `auto` or a profile id. `glovebox.odometer_unit`
 and `odometer_offset` apply only to a plain LubeLogger server.
+
+### Finding what a control unit answers
+
+`POST /api/discover` with `{"ecu": "engine", "from": "F100", "to": "F1FF"}` asks one control unit of
+the profile for every service 22 identifier in the range, at most 4096 at a time, and only with the
+ignition on and the engine off (the reply is `409` otherwise). `GET /api/discover` then reports
+`running`, `progress`, `at` and `found` (identifier, length and the reply's first 24 bytes in hex).
+It reads only, like everything else.
 
 ## Example: the odometer in Home Assistant
 
