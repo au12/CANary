@@ -446,7 +446,7 @@ const Health = {
       return;
     }
     const el = $('#hBody');
-    if (el) setHTML(el, this.render(S.st, f, d, db) + this.extras(t));
+    if (el) setHTML(el, this.render(S.st, f, d, db) + this.extras(t) + '<p class="footnote"><a href="#/usedcar">Checking a car before buying it?</a> CANary can look it over.</p>');
   },
   render(st, f, d, db) {
     const mons = f.monitors;
