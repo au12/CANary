@@ -3,9 +3,16 @@
 Where CANary and its Glovebox side are headed, most important first. Nothing here has a date.
 Items move up when someone needs them; [say so in an issue](https://github.com/au12/CANary/issues).
 
+## Shipped
+
+- **0.2.0** BMW F-series addressing and the N55 profiles; the Tiguan's full readings from OBDb;
+  "What does this mean?" for every reading, check and code; the car's own self-tests, freeze
+  frames, battery health and service counters; a tuned-engine setting; the discovery tool;
+  readings marked when confirmed on a car.
+
 ## 1. The first real drive
 
-Version 0.1 has only ever met a simulated car. Before anything else:
+Apart from the 435i's odometer and the live readings and codes seen on its device page, CANary has only met a simulated car. Before anything else:
 
 - Flash a WiCAN Pro and confirm the basics on the 2018 Tiguan: the car is found, the VIN picks
   the right profile, drives are recorded and uploaded, the device sleeps and wakes.
@@ -20,8 +27,6 @@ Version 0.1 has only ever met a simulated car. Before anything else:
 
 ## 2. Making it dependable
 
-- **Verified readings.** Mark each reading in a profile with the cars it has been confirmed
-  on, and show unconfirmed ones as such in the interface.
 - **Install from the browser.** A web installer, so a first flash needs a USB cable and
   nothing else.
 - **Updates without downloading files.** The device checks GitHub for a newer release and
@@ -34,12 +39,7 @@ Version 0.1 has only ever met a simulated car. Before anything else:
 
 ## 3. Seeing more
 
-- **The car's own self-tests** (OBD-II service 06): catalyst efficiency, oxygen sensor
-  response, evaporative system leak tests and the misfire monitor report how close they are to
-  failing, long before a code is set.
-- **Freeze frames:** the conditions under which a trouble code was stored, kept with the code.
-- **Battery health:** resting voltage after the car has stood for hours, and how far the
-  voltage dips while cranking, trended week to week.
+- **Trends for the car's own tests and the battery** week to week in Glovebox, not only the latest figures.
 - **Fill-ups:** recognise a refuel from the fuel level and offer it to Glovebox as a fuel
   record to complete.
 - **Diesels:** soot load, regeneration frequency and duration, EGR.
@@ -51,11 +51,6 @@ Version 0.1 has only ever met a simulated car. Before anything else:
 - More of the Volkswagen group on the existing base: Golf GTI and R, Jetta, Atlas, Audi A3, A4
   and Q5, and the earlier EA888 generations, where the cam adaptation is an established
   indicator of chain stretch.
-- **BMW F-series, starting with the N55.** Most of the engine is in place; what is missing is
-  the profile and BMW's way of addressing control units.
-- **A discovery tool** that asks a control unit, with the engine off and only when told to,
-  which identifiers it answers. Writing a profile for a new car then starts from a list
-  instead of from nothing.
 - **Cars without CAN on the diagnostic port,** through the WiCAN Pro's interpreter chip.
 - A place to share profiles and the cars they were confirmed on.
 
