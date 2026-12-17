@@ -905,6 +905,12 @@ static void test_extras(void)
     body = cn_sync_checkin_json(r.e);
     CHECK(body && strstr(body, "\"item\":\"oil\"") && strstr(body, "\"km\":5400"));
     free(body);
+    /* where the phone app already records the odometer, the check-in leaves it out */
+    r.e->cfg.send_odometer = false;
+    body = cn_sync_checkin_json(r.e);
+    CHECK(body && !strstr(body, "odometer_km"));
+    free(body);
+    r.e->cfg.send_odometer = true;
     rig_stop(&r);
 }
 

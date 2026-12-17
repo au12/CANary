@@ -176,8 +176,10 @@ char *cn_sync_checkin_json(cn_engine *e)
     cn_jw_kstr(&w, "name", p->name);
     cn_jw_kstr(&w, "hash", p->hash);
     cn_jw_end_obj(&w);
-    cn_jw_knum(&w, "odometer_km", e->last_odo_km, 1);
-    cn_jw_kint(&w, "odometer_time", e->last_odo_wall);
+    if (e->cfg.send_odometer) {
+        cn_jw_knum(&w, "odometer_km", e->last_odo_km, 1);
+        cn_jw_kint(&w, "odometer_time", e->last_odo_wall);
+    }
     cn_jw_knum(&w, "battery_v", e->vbat, 2);
     cn_jw_kstr(&w, "state", cn_vs_name(e->vs));
     cn_jw_kint(&w, "time", e->pf.wall_s(e->pf.ctx));
@@ -411,7 +413,7 @@ void cn_sync_step(cn_engine *e)
     int mode = detect_mode(e);
     lock(e);
     e->sync.mode = mode;
-    double odo = e->last_odo_km;
+    double odo = e->cfg.send_odometer ? e->last_odo_km : 0;
     unlock(e);
     if (mode == CN_SYNC_NONE) {
         ok = false;

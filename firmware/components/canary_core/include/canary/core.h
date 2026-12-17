@@ -424,6 +424,7 @@ typedef struct {
     int retention_days;
     bool units_imperial;
     bool tuned; /* the engine runs a tune: checks use their "tuned" limits where the profile gives them */
+    bool send_odometer; /* report the odometer to the server; off where something else already does (the phone app) */
     int tz_offset_min; /* local time = UTC + this; kept current by the web UI */
 } cn_config;
 
