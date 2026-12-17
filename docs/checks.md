@@ -38,6 +38,8 @@ specifications. If your car proves one of them wrong, please
 | [Oil temperature](#oil-temperature) | Oil running hot | Any car | Critical |
 | [Oil pressure](#oil-pressure) | Oil pressure low | BMW N55 | Critical |
 | [Transmission temperature](#transmission-temperature) | Transmission running hot | BMW N55 | Critical |
+| [Transmission temperature (Volkswagen Tiguan (2018+))](#transmission-temperature-volkswagen-tiguan-2018) | Transmission running hot | Volkswagen Tiguan (2018+) | Critical |
+| [Torque converter when cruising](#torque-converter-when-cruising) | Torque converter slipping at a steady cruise | Volkswagen Tiguan (2018+) | Warning |
 | [Charging voltage](#charging-voltage) | Charging voltage low | Any car | Critical |
 | [Over-voltage](#over-voltage) | Charging voltage too high | Any car | Critical |
 | [Catalyst temperature](#catalyst-temperature) | Catalyst running hot | Any car | Critical |
@@ -436,6 +438,38 @@ Reports **Transmission running hot**.
 The automatic gearbox normally settles between about 80 and 100 °C. Fluid that runs much hotter ages quickly, and the gearbox will start protecting itself with harsher or delayed shifts.
 
 Common causes: towing, track use or long climbs; old transmission fluid; A blocked or failing transmission cooler or its thermostat; A slipping torque converter clutch.
+
+### Transmission temperature (Volkswagen Tiguan (2018+))
+
+Reports **Transmission running hot**.
+
+| | |
+| --- | --- |
+| Counts while | the engine running: `rpm > 400` |
+| Measures | the highest value of `trans_temp` |
+| Verdict | needs 2 minutes in total |
+| Advisory, warning, critical | none, above 118 °C, above 130 °C |
+| Profile | `vw-tiguan-mk2`, id `trans_temp_high` |
+
+The automatic gearbox normally settles between about 80 and 100 °C. Fluid that runs much hotter ages quickly, and the gearbox starts protecting itself with harsher or delayed shifts.
+
+Common causes: towing, long climbs or stop-and-go in hot weather; old transmission fluid; A blocked or failing transmission cooler; A slipping torque converter clutch.
+
+### Torque converter when cruising
+
+Reports **Torque converter slipping at a steady cruise**.
+
+| | |
+| --- | --- |
+| Counts while | steady driving above 80 km/h in a high gear: `speed > 80 && accel_pedal > 5 && accel_pedal < 30 && coolant_temp > 70 && gear >= 6` |
+| Measures | the 90th percentile of `tcc_slip_abs` |
+| Verdict | skips the first 4 seconds each time the conditions begin; needs 2 minutes in total |
+| Advisory, warning, critical | above 60 rpm, above 120 rpm, none |
+| Profile | `vw-tiguan-mk2`, id `tcc_slip_cruise` |
+
+At a steady speed in a high gear the gearbox locks its torque converter, so the engine and the gearbox turn together and the slip is close to zero. Slip that stays up, or comes and goes, is what a shudder or a hesitation under light throttle looks like in the data. This check only describes the slip; it cannot tell a worn converter from fluid or software.
+
+Common causes: A worn torque converter lock-up clutch (a known fault on this gearbox); old or wrong transmission fluid; transmission software that needs an update; A sticking lock-up control valve.
 
 ## Electrical
 

@@ -2,7 +2,107 @@
   "schema": 1,
   "id": "vw-tiguan-mk2",
   "name": "Volkswagen Tiguan (2018+, 2.0 TSI)",
-  "description": "Second-generation Tiguan on the MQB platform with the EA888 Gen 3B 2.0 TSI.",
-  "extends": ["vw-ea888-gen3"],
-  "match": { "vin": ["3VV??7AX*", "3VV??7B?*", "WVG??7AX*", "WVG???5N*", "WVGZZZ5N*", "WVGZZZAX*"], "priority": 20 }
+  "description": "Second-generation Tiguan on the MQB platform with the EA888 Gen 3B 2.0 TSI and the eight-speed automatic. Adds about 500 readings imported from OBDb and two transmission checks. The transmission limits are first values, not confirmed on a car.",
+  "extends": [
+    "vw-tiguan-mk2-obdb"
+  ],
+  "match": {
+    "vin": [
+      "3VV??7AX*",
+      "3VV??7B?*",
+      "WVG??7AX*",
+      "WVG???5N*",
+      "WVGZZZ5N*",
+      "WVGZZZAX*"
+    ],
+    "priority": 20
+  },
+  "signals": [
+    {
+      "id": "trans_temp",
+      "min": -40,
+      "max": 200
+    },
+    {
+      "id": "tcc_slip_abs",
+      "name": "Torque converter slip (size)",
+      "unit": "rpm",
+      "group": "transmission",
+      "rate": "fast",
+      "dec": 0,
+      "log": false,
+      "src": [
+        {
+          "calc": "abs(tcc_slip)"
+        }
+      ]
+    }
+  ],
+  "monitors": [
+    {
+      "id": "trans_temp_high",
+      "title": "Transmission temperature",
+      "alert": "Transmission running hot",
+      "category": "Transmission",
+      "when": "rpm > 400",
+      "needs": "the engine running",
+      "value": "trans_temp",
+      "stat": "max",
+      "min_time_s": 120,
+      "unit": "°C",
+      "dec": 0,
+      "levels": [
+        {
+          "severity": "critical",
+          "gt": 130
+        },
+        {
+          "severity": "warning",
+          "gt": 118
+        }
+      ],
+      "summary": "Transmission fluid reached {value}.",
+      "ok": "Transmission fluid peaked at {value}.",
+      "detail": "The automatic gearbox normally settles between about 80 and 100 °C. Fluid that runs much hotter ages quickly, and the gearbox starts protecting itself with harsher or delayed shifts.",
+      "causes": [
+        "Towing, long climbs or stop-and-go in hot weather",
+        "Old transmission fluid",
+        "A blocked or failing transmission cooler",
+        "A slipping torque converter clutch"
+      ]
+    },
+    {
+      "id": "tcc_slip_cruise",
+      "title": "Torque converter when cruising",
+      "alert": "Torque converter slipping at a steady cruise",
+      "category": "Transmission",
+      "when": "speed > 80 && accel_pedal > 5 && accel_pedal < 30 && coolant_temp > 70 && gear >= 6",
+      "needs": "steady driving above 80 km/h in a high gear",
+      "value": "tcc_slip_abs",
+      "stat": "p90",
+      "settle_s": 4,
+      "min_time_s": 120,
+      "unit": "rpm",
+      "dec": 0,
+      "levels": [
+        {
+          "severity": "warning",
+          "gt": 120
+        },
+        {
+          "severity": "advisory",
+          "gt": 60
+        }
+      ],
+      "summary": "At a steady cruise the torque converter slipped by {value}.",
+      "ok": "At a steady cruise the torque converter slips by no more than {value}.",
+      "detail": "At a steady speed in a high gear the gearbox locks its torque converter, so the engine and the gearbox turn together and the slip is close to zero. Slip that stays up, or comes and goes, is what a shudder or a hesitation under light throttle looks like in the data. This check only describes the slip; it cannot tell a worn converter from fluid or software.",
+      "causes": [
+        "A worn torque converter lock-up clutch (a known fault on this gearbox)",
+        "Old or wrong transmission fluid",
+        "Transmission software that needs an update",
+        "A sticking lock-up control valve"
+      ]
+    }
+  ]
 }

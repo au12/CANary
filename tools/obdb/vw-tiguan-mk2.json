@@ -1,0 +1,112 @@
+{
+  "id": "vw-tiguan-mk2-obdb",
+  "name": "Volkswagen Tiguan readings (OBDb)",
+  "description": "Every petrol-engine reading the OBDb community database lists for a 2018 Volkswagen Tiguan, as a layer for the car's profile to build on: engine, automatic transmission, brakes, all-wheel drive, battery management, climate and instrument cluster. Generated; see tools/obdb/README.md.",
+  "extends": [
+    "vw-ea888-gen3"
+  ],
+  "year": 2018,
+  "rate": "rare",
+  "ecus": {
+    "7E0/7E8": "engine",
+    "7E0": "engine",
+    "7E1/7E9": "trans",
+    "7E1": "trans",
+    "746/7B0": "hvac",
+    "710/77A": "gateway",
+    "713/77D": "abs",
+    "70F/779": "awd",
+    "714/77E": "cluster",
+    "714": "cluster",
+    "715/77F": "airbag",
+    "70B": "tires",
+    "712/77C": "steering",
+    "70E/778": "bcm"
+  },
+  "skip": [
+    "diesel",
+    "particulate",
+    "soot",
+    "adblue",
+    "nox",
+    "glow",
+    "urea",
+    "reducing agent",
+    "^Odometer",
+    "gear actuator",
+    "gear selector",
+    "gear positioner",
+    "coupling point",
+    "kisspoint",
+    "launch control",
+    "input shaft",
+    "output shaft",
+    "centrifugal",
+    "Transmission part",
+    "Crashes",
+    "Rollovers",
+    "^clutch",
+    "clutch (0|1|2|#|center|adaptation|temperature|kisspoint)",
+    "event on K[12]"
+  ],
+  "canon": {
+    "trans:2131": {
+      "id": "tcc_slip",
+      "name": "Torque converter slip",
+      "group": "transmission",
+      "rate": "fast",
+      "dec": 0
+    },
+    "trans:2102": {
+      "id": "trans_in_rpm",
+      "name": "Transmission input speed",
+      "group": "transmission",
+      "rate": "medium",
+      "dec": 0
+    },
+    "trans:2103": {
+      "id": "trans_out_rpm",
+      "name": "Transmission output speed",
+      "group": "transmission",
+      "rate": "medium",
+      "dec": 0
+    },
+    "trans:210F": {
+      "id": "gear",
+      "name": "Current gear",
+      "unit": "",
+      "group": "transmission",
+      "rate": "medium",
+      "dec": 0
+    },
+    "trans:2104": {
+      "id": "trans_temp",
+      "name": "Transmission fluid temperature",
+      "group": "transmission",
+      "rate": "slow",
+      "dec": 0
+    },
+    "trans:704F": {
+      "id": "trans_temp"
+    },
+    "trans:704E": {
+      "id": "trans_temp"
+    },
+    "trans:7078": {
+      "id": "tcc_state",
+      "name": "Torque converter lock-up state",
+      "unit": "",
+      "group": "transmission",
+      "rate": "medium",
+      "dec": 0
+    },
+    "trans:2114": {
+      "id": "kickdown",
+      "name": "Kick-down",
+      "unit": "",
+      "group": "transmission",
+      "rate": "medium",
+      "dec": 0
+    }
+  }
+}

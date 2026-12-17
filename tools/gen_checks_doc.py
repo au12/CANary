@@ -15,6 +15,7 @@ SOURCES = [
     ("generic-obd2", "Any car", "standard OBD-II readings"),
     ("vw-ea888-gen3", "Volkswagen EA888 Gen 3", "readings specific to the 1.8 and 2.0 TSI"),
     ("bmw-n55", "BMW N55", "readings specific to the 3.0 turbo six"),
+    ("vw-tiguan-mk2", "Volkswagen Tiguan (2018+)", "readings from its eight-speed automatic"),
 ]
 ORDER = ["Boost", "Fuel mixture", "Fuel delivery", "Ignition", "Valve timing", "Cooling", "Lubrication", "Transmission", "Electrical", "Exhaust", "Diagnostics"]
 STATS = {

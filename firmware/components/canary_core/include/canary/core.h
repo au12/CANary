@@ -212,8 +212,8 @@ void cn_expr_vars(const cn_expr *e, void (*fn)(void *ctx, int var), void *ctx);
 #define CN_ID_LEN 28
 #define CN_MAX_ECUS 16
 #define CN_MAX_SRC 6
-#define CN_MAX_SIGNALS 800
-#define CN_MAX_REQUESTS 800
+#define CN_MAX_SIGNALS 1200
+#define CN_MAX_REQUESTS 1200
 #define CN_MAX_MONITORS 64
 #define CN_MAX_LEVELS 6
 #define CN_MAX_CAUSES 6

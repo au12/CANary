@@ -8,7 +8,11 @@
   cylinder to cylinder, misfires, valve timing, low-side fuel pressure, oil pressure,
   transmission temperature). Tested against a simulated car only.
 - **Readings by the hundred.** `tools/obdb_import.py` imports a whole model's readings from the
-  OBDb community database as a profile layer. A profile can now hold 800 readings.
+  OBDb community database as a profile layer. A profile can now hold 1,200 readings.
+- **The Tiguan has about 500 more readings:** the eight-speed automatic (torque converter slip,
+  gear, fluid temperature, lock-up state), brakes, all-wheel drive, battery management, climate
+  and the instrument cluster. Two new checks watch the transmission: fluid temperature, and
+  torque converter slip at a steady cruise. Their limits are first values.
 
 ## 0.1.3
 

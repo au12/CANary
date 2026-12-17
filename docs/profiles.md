@@ -8,7 +8,8 @@ other, so most of a new car is usually already written.
 generic-obd2          every standard reading, 13 checks
 └─ vw-mqb             control-unit addresses, cluster odometer, trouble codes of 9 modules
    └─ vw-ea888-gen3   engine-specific readings and 8 checks
-      └─ vw-tiguan-mk2   VIN patterns, nothing else
+      └─ vw-tiguan-mk2-obdb   about 500 readings imported from OBDb (generated)
+         └─ vw-tiguan-mk2      VIN patterns, 2 transmission checks
    └─ bmw-f-series    control units behind 6F1, cluster odometer, trouble codes of 9 modules
       └─ bmw-f3x-obdb    about 300 readings imported from OBDb (generated)
          └─ bmw-n55         the readings the checks use, and 6 checks

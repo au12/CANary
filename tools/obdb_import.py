@@ -132,7 +132,21 @@ def main():
     except (OSError, subprocess.CalledProcessError):
         commit = "unknown"
 
-    generic = {s["id"] for s in json.loads((ROOT / "profiles" / "generic-obd2.json").read_text(encoding="utf-8"))["signals"]}
+    # Readings the profiles underneath already define: a canon entry adds a source to one of them,
+    # and no imported reading may take one of their names by accident.
+    def inherited(profile_id, seen):
+        if profile_id in seen:
+            return set()
+        seen.add(profile_id)
+        doc = json.loads((ROOT / "profiles" / f"{profile_id}.json").read_text(encoding="utf-8"))
+        ids = {s["id"] for s in doc.get("signals", [])}
+        for parent in doc.get("extends", []):
+            ids |= inherited(parent, seen)
+        return ids
+
+    generic = set()
+    for parent in cfg["extends"]:
+        generic |= inherited(parent, set())
     taken = set(generic) | {c["id"] for c in canon.values()}
     signals, by_id, left_out = [], {}, {"other year": 0, "debug only": 0, "skipped by pattern": 0, "unknown control unit": 0,
                                         "not a service 22 read": 0, "byte order not supported": 0}
