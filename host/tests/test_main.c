@@ -1097,6 +1097,27 @@ static void test_link(void)
     CHECK(!l.authed);
     phone_send(&l, 'P', "key abcdefabcdefabcdef12", 24);
 
+    /* a finding that turns critical during a drive is pushed to the phone, once */
+    bool was_active = r.e->trip.active;
+    char was_id[sizeof r.e->trip.id];
+    memcpy(was_id, r.e->trip.id, sizeof was_id);
+    int was_status = r.e->profile->monitors[0].status;
+    r.e->trip.active = true;
+    snprintf(r.e->trip.id, sizeof r.e->trip.id, "%s", "T-alert");
+    r.e->profile->monitors[0].status = CN_SEV_CRITICAL;
+    ph.kind = 0;
+    cn_link_poll(&l);
+    CHECK(ph.kind == 'N' && strstr((char *)ph.buf + 5, r.e->profile->monitors[0].id) && strstr((char *)ph.buf + 5, "\"trip\":\"T-alert\""));
+    ph.kind = 0;
+    cn_link_poll(&l);
+    CHECK(ph.kind == 0);
+    snprintf(r.e->trip.id, sizeof r.e->trip.id, "%s", "T-next"); /* a new drive alerts again */
+    cn_link_poll(&l);
+    CHECK(ph.kind == 'N');
+    r.e->profile->monitors[0].status = was_status;
+    r.e->trip.active = was_active;
+    memcpy(r.e->trip.id, was_id, sizeof was_id);
+
     /* the device's uploads go through the phone */
     ph.answer_relay = true;
     cn_http_req hr = {.method = "POST", .url = "http://glovebox.local/api/canary/checkin?vehicleId=1", .api_key = "k",

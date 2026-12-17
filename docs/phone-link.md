@@ -44,6 +44,7 @@ and the payload. Messages are at most 64 KB plus a little.
 | `a` | device → phone | Its reply: `<status>\n<content type>\n\n<body>` |
 | `H` | device → phone | An HTTP request for the phone to make: `<method>\n<url>\n<api key>\n<content type>\n\n<body>` |
 | `h` | phone → device | Its result: `<status>\n<server time, unix seconds>\n<Location header>\n\n<body>` |
+| `N` | device → phone | Findings that turned critical during the current drive, each sent once per drive: a JSON array of `{trip, id, title, headline, text}`. The app alerts once, with sound. |
 
 Until the phone has signed in, everything but `P` is answered with `p no …`. The phone only makes `H`
 requests to its own signed-in Glovebox server and refuses any other address.

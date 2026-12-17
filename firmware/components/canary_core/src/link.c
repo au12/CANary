@@ -15,6 +15,7 @@
  *   'H' device → phone  an HTTP request for the phone to make to Glovebox (the device's uploads
  *                       when it has no Wi-Fi): "<method>\n<url>\n<api key>\n<content type>\n\n<body>"
  *   'h' phone → device  its result:      "<status>\n<server time>\n<location>\n\n<body>"
+ *   'N' device → phone  findings that just turned critical, once each per drive: a JSON array
  *
  * Nothing but 'P' is accepted until the phone has signed in with the device's pairing code or a key
  * it was given before. The phone keeps that key; the device keeps up to four.
@@ -333,6 +334,47 @@ int cn_link_http(cn_link *l, const cn_http_req *req, cn_http_resp *resp)
     resp->body_len = l->relay_body_len;
     l->relay_body = NULL;
     return 0;
+}
+
+/* ───────────── critical findings, pushed to the phone ───────────── */
+
+void cn_link_poll(cn_link *l)
+{
+    if (!cn_link_can_relay(l)) return;
+    cn_engine *e = l->e;
+    cn_buf b;
+    cn_buf_init(&b);
+    cn_jw w;
+    cn_jw_init(&w, &b);
+    int n = 0;
+    lock(e);
+    cn_profile *p = e->profile;
+    if (e->trip.active && p) {
+        if (strcmp(l->alert_trip, e->trip.id)) {
+            cn_strlcpy(l->alert_trip, e->trip.id, sizeof(l->alert_trip));
+            l->alerted = 0;
+        }
+        cn_jw_arr(&w);
+        for (int i = 0; i < p->nmonitors && i < 64; i++) {
+            cn_monitor *m = &p->monitors[i];
+            if (m->status != CN_SEV_CRITICAL || (l->alerted & (1ull << i))) continue;
+            l->alerted |= 1ull << i;
+            char text[220];
+            cn_monitor_text(m, text, sizeof(text));
+            cn_jw_obj(&w);
+            cn_jw_kstr(&w, "trip", e->trip.id);
+            cn_jw_kstr(&w, "id", m->id);
+            cn_jw_kstr(&w, "title", m->title);
+            cn_jw_kstr(&w, "headline", cn_monitor_headline(m));
+            cn_jw_kstr(&w, "text", text);
+            cn_jw_end_obj(&w);
+            n++;
+        }
+        cn_jw_end_arr(&w);
+    }
+    unlock(e);
+    if (n) send_msg(l, 'N', b.p, b.len);
+    cn_buf_free(&b);
 }
 
 /* ───────────── receiving ───────────── */

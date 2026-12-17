@@ -763,6 +763,9 @@ typedef struct {
     char relay_location[160];
     char *relay_body;
     size_t relay_body_len;
+    /* critical findings already sent to the phone during this drive (one bit per monitor) */
+    char alert_trip[40];
+    uint64_t alerted;
 } cn_link;
 
 void cn_link_init(cn_link *l, cn_engine *e, int (*tx)(void *ctx, const uint8_t *data, int len), void *tx_ctx);
@@ -770,6 +773,10 @@ void cn_link_connected(cn_link *l, int mtu);
 void cn_link_disconnected(cn_link *l);
 void cn_link_feed(cn_link *l, const uint8_t *data, int len);
 bool cn_link_can_relay(const cn_link *l);
+/* Sends the phone each finding that turned critical during this drive, once ('N', a JSON array of
+   {trip, id, title, headline, text}), so the app can alert with sound even in the background.
+   Call every few seconds; it does nothing unless a signed-in phone is connected and a drive is on. */
+void cn_link_poll(cn_link *l);
 /* Makes an HTTP request through the phone (blocks until it answers). 0 or -1, like cn_platform.http. */
 int cn_link_http(cn_link *l, const cn_http_req *req, cn_http_resp *resp);
 void cn_link_forget_phones(cn_engine *e);

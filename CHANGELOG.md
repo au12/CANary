@@ -8,6 +8,9 @@
   go to Glovebox through the phone. Pairing uses a 6-digit code from **Device > Phone app**, which
   Glovebox hands to the owner's phone by itself once CANary has checked in over Wi-Fi. See
   [docs/phone-link.md](docs/phone-link.md).
+- **Critical findings reach the phone at once.** While a drive is on, a check that turns critical is
+  pushed to the connected phone over Bluetooth, once per drive, and the Glovebox app alerts with
+  sound, also with the app in the background.
 - **The SD card is optional.** Without one, drives are kept in the WiCAN Pro's own 6 MB of flash
   (a few hours of driving) and removed as soon as Glovebox has them. A card is still recommended for
   long trips away from Wi-Fi and the phone.

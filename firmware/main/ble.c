@@ -190,10 +190,16 @@ static void link_task(void *arg)
 {
     (void)arg;
     piece_t p;
+    int64_t last_poll = 0;
     for (;;) {
-        if (xQueueReceive(s_rx, &p, portMAX_DELAY) == pdTRUE) {
+        if (xQueueReceive(s_rx, &p, pdMS_TO_TICKS(2000)) == pdTRUE) {
             cn_link_feed(&s_link, p.data, p.len);
             if (g_engine) g_engine->last_ui_ms = esp_timer_get_time() / 1000;
+        }
+        int64_t now = esp_timer_get_time() / 1000;
+        if (now - last_poll >= 2000) { /* critical findings to the phone, once each per drive */
+            last_poll = now;
+            cn_link_poll(&s_link);
         }
     }
 }
