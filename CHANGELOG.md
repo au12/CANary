@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## v0.4.0 — 2026-12-19
+
+Setting CANary up from the Glovebox phone app gets much easier: the first phone pairs without a code,
+and the app gives CANary the server address, car and key itself. Also new: mark a moment during a
+drive, a used-car check, and fill-up detection. None of it has been tried in a car yet.
 
 ### Added
 - **Set up from the phone without a code.** For 15 minutes after CANary starts, and only while no
