@@ -1155,6 +1155,38 @@ static void test_link(void)
     rig_stop(&r);
     cn_link_free(&l);
 
+    /* first-time setup: the first phone pairs without the code, soon after start-up only */
+    simcar_cfg c3 = {.stored_dtcs = ""};
+    rig_start(&r, "link-setup", &c3, 12, true);
+    cn_link_init(&l, r.e, phone_rx, &ph);
+    ph.l = &l;
+    cn_link_connected(&l, 185);
+    phone_send(&l, 'P', "setup\nshort", 11);
+    CHECK(!l.authed && strstr((char *)ph.buf + 5, "bad key"));
+    phone_send(&l, 'P', "setup\nfirstphonefirstphone1", 27);
+    CHECK(l.authed && cn_link_phone_count(r.e) == 1);
+    cn_link_disconnected(&l);
+    cn_link_connected(&l, 185);
+    phone_send(&l, 'P', "setup\nsecondphonesecondph2", 27);
+    CHECK(!l.authed && strstr((char *)ph.buf + 5, "already paired") && strstr((char *)ph.buf + 5, "code"));
+    phone_send(&l, 'P', "key firstphonefirstphone1", 25);
+    CHECK(l.authed);
+    {
+        cn_api_req q = {.method = "GET", .path = "/api/link"};
+        cn_api_resp a;
+        memset(&a, 0, sizeof a);
+        CHECK(cn_api_handle(r.e, &q, &a) && a.status == 200 && strstr(a.body.p, "\"open_setup\":false"));
+        cn_buf_free(&a.body);
+    }
+    cn_link_forget_phones(r.e);
+    cn_link_disconnected(&l);
+    rig_run(&r, 16 * 60, false); /* past the window */
+    cn_link_connected(&l, 185);
+    phone_send(&l, 'P', "setup\nlatephonelatephone3", 26);
+    CHECK(!l.authed && strstr((char *)ph.buf + 5, "15 minutes") && cn_link_phone_count(r.e) == 0);
+    rig_stop(&r);
+    cn_link_free(&l);
+
     /* with the ignition on and the engine stopped, the car clears them */
     simcar_cfg c2 = {.stored_dtcs = "P0301", .mil = true};
     rig_start(&r, "link-clear", &c2, 12, true);

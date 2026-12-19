@@ -13,8 +13,11 @@ Nothing about this is tested on a real car or phone yet.
 - The device's page shows a 6-digit code under **Device > Phone app**.
 - A phone signed in to Glovebox gets the code from Glovebox (the device sends it with every check-in
   over Wi-Fi), so after CANary has checked in once at home the phone pairs by itself.
-- On first contact the phone sends the code and a random key of its own; afterwards it signs in with
-  the key. The device keeps the last four phones. Five wrong codes in a row lock pairing for a minute.
+- **First-time setup:** while no phone is paired, and for 15 minutes after CANary starts, the first
+  phone can pair without the code (`setup`). Anyone else needs the code from then on. Forgetting every
+  phone (**New code, and forget paired phones**) opens this again at the next start.
+- On first contact the phone sends the code (or `setup`) and a random key of its own; afterwards it
+  signs in with the key. The device keeps the last four phones. Five wrong codes in a row lock pairing for a minute.
 - **New code, and forget paired phones** makes a new code and signs every phone out.
 - Underneath, the Bluetooth link is encrypted and bonded (LE Secure Connections). Phones may show a
   one-time system prompt to pair.
@@ -38,7 +41,7 @@ and the payload. Messages are at most 64 KB plus a little.
 
 | Kind | Direction | Payload |
 | --- | --- | --- |
-| `P` | phone → device | `code 123456\n<key>` to pair; `key <key>` afterwards. The key is 16 to 64 letters and digits. |
+| `P` | phone → device | `code 123456\n<key>` to pair; `setup\n<key>` to pair the first phone during setup (no phone paired yet, within 15 minutes of start-up); `key <key>` afterwards. The key is 16 to 64 letters and digits. |
 | `p` | device → phone | `ok <device id>\n<device name>`, or `no <reason>` |
 | `A` | phone → device | An API request: `<method>\n<path>\n<query>\n\n<body>` (the paths of [device-api.md](device-api.md)) |
 | `a` | device → phone | Its reply: `<status>\n<content type>\n\n<body>` |

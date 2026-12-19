@@ -787,6 +787,8 @@ void cn_link_poll(cn_link *l);
 /* Makes an HTTP request through the phone (blocks until it answers). 0 or -1, like cn_platform.http. */
 int cn_link_http(cn_link *l, const cn_http_req *req, cn_http_resp *resp);
 void cn_link_forget_phones(cn_engine *e);
+/* How long after the device starts the first phone may pair without the code (docs/phone-link.md). */
+#define CN_LINK_OPEN_MS (15 * 60 * 1000)
 void cn_link_new_code(cn_engine *e);
 void cn_link_load_code(cn_engine *e);
 int cn_link_phone_count(cn_engine *e);

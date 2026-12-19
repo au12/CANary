@@ -879,7 +879,10 @@ bool cn_api_handle(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
         cn_jw_init(&w, &r->body);
         cn_jw_obj(&w);
         cn_jw_kstr(&w, "code", e->link_code);
-        cn_jw_kint(&w, "phones", cn_link_phone_count(e));
+        int phones = cn_link_phone_count(e);
+        cn_jw_kint(&w, "phones", phones);
+        /* the first phone can pair without the code for a while after start-up */
+        cn_jw_kbool(&w, "open_setup", phones == 0 && e->pf.mono_ms(e->pf.ctx) <= CN_LINK_OPEN_MS);
         cn_jw_end_obj(&w);
     } else if (post && !strcmp(p, "link/new-code") && !req->phone_app) {
         cn_link_forget_phones(e);

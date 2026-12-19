@@ -206,8 +206,26 @@ static void handle_pair(cn_link *l, char *p, size_t len)
             l->code_fails++;
             l->code_fail_ms = now;
         }
+    } else if (!strncmp(p, "setup\n", 6)) {
+        /* First-time setup without the code: only while no phone has ever been paired (or all were
+         * forgotten), and only in the first minutes after the device starts, when its owner has just
+         * switched the car on. Every later phone needs the code (Glovebox hands it out once CANary
+         * has checked in). */
+        const char *key = p + 6;
+        if (!key_ok(key)) {
+            why = "bad key";
+        } else if (cn_link_phone_count(e) > 0) {
+            why = "a phone is already paired; pair with the code from CANary's Device page";
+        } else if (e->pf.mono_ms(e->pf.ctx) > CN_LINK_OPEN_MS) {
+            why = "pairing without a code is open for 15 minutes after CANary starts; restart the car or use the code";
+        } else {
+            remember_key(e, key);
+            ok = true;
+            l->code_fails = 0;
+            cn_log(e, 'i', "first phone paired over Bluetooth (no code needed during setup)");
+        }
     }
-    char reply[128];
+    char reply[160];
     if (ok) snprintf(reply, sizeof(reply), "ok %s\n%s", e->device_id, e->cfg.device_name);
     unlock(e);
     l->authed = ok;

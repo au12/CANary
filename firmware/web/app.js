@@ -1180,7 +1180,7 @@ const Device = {
       const d = await api('/api/link');
       const el = $('#dvLink');
       if (el) setHTML(el, `<p class="pair-code" aria-label="Pairing code">${esc(d.code.slice(0, 3))} ${esc(d.code.slice(3))}</p>
-        <p class="footnote">${d.phones ? `${d.phones} phone${d.phones === 1 ? '' : 's'} paired.` : 'No phone paired yet.'}</p>`);
+        <p class="footnote">${d.phones ? `${d.phones} phone${d.phones === 1 ? '' : 's'} paired.` : d.open_setup ? 'No phone paired yet. The first phone can pair without this code for 15 minutes after CANary starts.' : 'No phone paired yet.'}</p>`);
     } catch (e) { /* older firmware */ }
   },
   onStatus(st) { this.live(st); },
@@ -1256,7 +1256,7 @@ const Device = {
   },
 
   phone() {
-    return `<div class="section"><p style="margin-top:0">The Glovebox app on your phone connects to CANary over Bluetooth in the car: it shows live readings and codes, and carries the drives to Glovebox when CANary has no Wi-Fi. A phone signed in to Glovebox pairs by itself once CANary has checked in at home; otherwise enter this code in the app.</p>
+    return `<div class="section"><p style="margin-top:0">The Glovebox app on your phone connects to CANary over Bluetooth in the car: it shows live readings and codes, and carries the drives to Glovebox when CANary has no Wi-Fi. Set it up from the app: Settings, then CANary. The first phone needs no code during the first 15 minutes after CANary starts; after that, a phone signed in to Glovebox gets the code from Glovebox once CANary has checked in, or you enter this code.</p>
       <div id="dvLink"></div>
       <div class="actions"><button class="btn small" type="button" data-act="link-new">New code, and forget paired phones</button></div></div>`;
   },

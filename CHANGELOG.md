@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Added
+- **Set up from the phone without a code.** For 15 minutes after CANary starts, and only while no
+  phone has been paired, the first phone pairs without the 6-digit code, so setting CANary up no
+  longer starts with finding its own web page. Every later phone still needs the code (Glovebox hands
+  it out once CANary has checked in), and **New code, and forget paired phones** opens the window
+  again at the next start. `GET /api/link` says whether it is open (`open_setup`).
 - **Mark this moment.** A button on the Live page (and in the phone apps) puts a marker in the drive
   being recorded, with an optional note, so the moment the car did something odd is easy to find on
   the drive's charts in Glovebox. `POST /api/mark`.
