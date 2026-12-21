@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.6.0 — 2026-12-21
 
 What else the Tiguan answers, put to work, and drives that upload in a sixth of the time.
 

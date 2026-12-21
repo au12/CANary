@@ -5,6 +5,11 @@ Items move up when someone needs them; [say so in an issue](https://github.com/a
 
 ## Shipped
 
+- **0.6.0** From what else the Tiguan answers: oil level against the engine's own minimum, battery
+  charge from the battery monitor, fuel pump effort; watched figures (misfires counted per cylinder,
+  fuel in the oil, battery resistance, oil wear since the service); the oil service counter that
+  Glovebox 0.10 turns into an offer to log the oil change; packed uploads, about a sixth of the bytes;
+  readings frozen drive after drive learned as not reported; misfires on cylinders 3 and 4 corrected.
 - **0.5.0** From the Tiguan's first thirteen drives: standard readings from the engine, not whichever
   unit answers first; readings that never change give no verdict (`"moves"`); a clock that lost its
   power is not believed and undated drives are dated later; filler codes skipped; self-test limits
@@ -15,13 +20,6 @@ Items move up when someone needs them; [say so in an issue](https://github.com/a
   "What does this mean?" for every reading, check and code; the car's own self-tests, freeze
   frames, battery health and service counters; a tuned-engine setting; the discovery tool;
   readings marked when confirmed on a car.
-
-## Built, not released yet
-
-- From what else the Tiguan answers: oil level against the engine's minimum, battery charge,
-  fuel pump effort; watched figures (misfires per cylinder, fuel in the oil, battery resistance,
-  oil wear); the oil service counter for Glovebox's reset detection; packed uploads; frozen
-  readings learned as not reported; misfires on cylinders 3 and 4 corrected. See CHANGELOG.
 
 ## 1. The first real drive
 
