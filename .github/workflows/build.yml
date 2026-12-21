@@ -178,9 +178,9 @@ jobs:
           for f in "dist/canary-wican-pro-$VERSION.bin" "dist/canary-wican-pro-$VERSION-usb.bin" dist/SHA256SUMS; do
             [ -s "$f" ] || { echo "::error::$f is missing"; exit 1; }
           done
-          # Below 1.0, and with a suffix (0.3.0-rc1), a release is a pre-release.
+          # Only a version with a suffix (0.6.0-rc1) is a pre-release; every other release is the latest.
           case "$VERSION" in
-            0.*|*-*) kind="--prerelease" ;;
+            *-*) kind="--prerelease" ;;
             *)       kind="--latest" ;;
           esac
           gh release create "v$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \

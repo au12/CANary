@@ -177,8 +177,9 @@ with the changelog section as its notes and these files:
   flashing at address `0x0`
 - `SHA256SUMS`
 
-Write the changelog section in the same commit; the workflow fails without it. Versions below 1.0
-and versions with a suffix (`0.3.0-rc1`) are published as pre-releases. To test and build between
+Write the changelog section in the same commit; the workflow fails without it. Every release is
+published as the latest, whatever its number; only a version with a suffix (`0.6.0-rc1`) is a
+pre-release. To test and build between
 releases, start the workflow by hand (Actions, Build and release, Run workflow). A chat or script
 never pushes a tag: CI makes it.
 
