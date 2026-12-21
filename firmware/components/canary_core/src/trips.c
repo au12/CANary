@@ -168,13 +168,24 @@ static char *summary_json(cn_engine *e, const cn_trip_info *ti, const char *reas
  * uploaded, never cleaned up), so it is removed from the card instead of filling it slowly. */
 static void forget_trip(cn_engine *e, const cn_trip_info *ti)
 {
-    static const char *const exts[] = {"cnl", "json"};
-    for (int k = 0; k < 2; k++) {
+    static const char *const exts[] = {"cnl", "json", "cnz", "cns"};
+    for (int k = 0; k < 4; k++) {
         char *path = cn_trip_path(e, ti->id, exts[k]);
         if (path) remove(path);
         free(path);
     }
     if (!ti->uploaded_at && !ti->raw_deleted) cn_log(e, 'w', "Too many trips on the card: removed %s before it was uploaded", ti->id);
+}
+
+/* A drive's recording, and its packed copy for upload if there is one. */
+static void remove_raw(cn_engine *e, const char *id)
+{
+    static const char *const exts[] = {"cnl", "cnz", "cns"};
+    for (int k = 0; k < 3; k++) {
+        char *path = cn_trip_path(e, id, exts[k]);
+        if (path) remove(path);
+        free(path);
+    }
 }
 
 static void cache_insert(cn_engine *e, const cn_trip_info *ti)
@@ -641,11 +652,7 @@ void cn_trips_retention(cn_engine *e)
         cn_trip_info *ti = &e->trips[i];
         if (ti->raw_deleted || ti->uploaded_at <= 1) continue;
         if (wall - ti->uploaded_at < keep_s) continue;
-        char *path = cn_trip_path(e, ti->id, "cnl");
-        if (path) {
-            remove(path);
-            free(path);
-        }
+        remove_raw(e, ti->id);
         ti->raw_deleted = true;
         patch_sidecar(e, ti);
         removed++;
@@ -659,11 +666,7 @@ void cn_trips_retention(cn_engine *e)
                 if (ti->raw_deleted || (pass == 0 && !ti->uploaded_at)) continue;
                 if (e->trip.active && !strcmp(ti->id, e->trip.id)) continue;
                 if (!strcmp(ti->id, e->sync.uploading)) continue; /* being sent right now */
-                char *path = cn_trip_path(e, ti->id, "cnl");
-                if (path) {
-                    remove(path);
-                    free(path);
-                }
+                remove_raw(e, ti->id);
                 ti->raw_deleted = true;
                 patch_sidecar(e, ti);
                 freeb += ti->bytes;

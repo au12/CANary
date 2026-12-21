@@ -8,6 +8,7 @@ It includes or builds on the following work by others.
 | What | Where | License |
 | --- | --- | --- |
 | [cJSON](https://github.com/DaveGamble/cJSON), © Dave Gamble and cJSON contributors | `host/third_party/cJSON` (desktop builds) | MIT, see the `LICENSE` file beside it |
+| [sdefl](https://github.com/vurtun/lib) (Small Deflate) by Micha Mettke, at 5a3f3ab, with its block size made settable and its sequence table sized for the worst case | `firmware/components/canary_core/src/third_party/sdefl.h` | MIT or public domain (Unlicense), the choice of the user; the text is in the file |
 | [Barlow](https://github.com/jpt/barlow) typeface, © The Barlow Project Authors | `firmware/web/barlow-*.woff2` | SIL Open Font License 1.1, see [docs/licenses/OFL-Barlow.txt](docs/licenses/OFL-Barlow.txt) |
 
 ## Built into the firmware

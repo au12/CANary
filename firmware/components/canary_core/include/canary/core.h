@@ -539,6 +539,8 @@ typedef struct {
     char server_profile_hash[12];
     int64_t last_activity_ms; /* last request finished: lets a watchdog tell a long upload from a hung one */
     int failures;             /* syncs failed in a row, for backing off */
+    bool server_packs;        /* the server takes packed drives ("packed_uploads" in its check-in reply) */
+    bool pack_refused;        /* a packed drive did not unpack there: send them as they are until restart */
 } cn_sync;
 
 /* ───────────────────────────── the car's own self-tests (OBD-II service 06) ───────────────────────────── */
@@ -768,6 +770,10 @@ bool cn_engine_set_clock(cn_engine *e, int64_t unix_s, const char *source);
 /* At the end of a drive: counts, per "moves" reading, the drives in a row it never changed, and drops
  * its identifier as not reported by this car after three (engine lock held). */
 void cn_frozen_note(cn_engine *e);
+/* Packs a drive's recording for upload (pack.c): data-line times as steps, deflated as gzip members.
+ * Gives the recording's own CRC-32 and size, which the server checks after unpacking. False when the
+ * memory is not there or the recording has a line the format does not know; send it as it is then. */
+bool cn_pack_recording(const char *src, const char *dst, uint32_t *raw_crc, long *raw_size, void (*tick)(void *), void *ctx);
 
 /* ───────────────────────────── HTTP API ───────────────────────────── */
 

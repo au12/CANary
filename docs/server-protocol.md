@@ -88,6 +88,7 @@ Reply:
 | `time` | The server's clock in Unix seconds. The device also reads the `Date` header. Either sets the device's clock if it has none. |
 | `odometer` | What the server did with the reading, shown to the user |
 | `tz_offset_min` | Optional. The server's offset from UTC today, in minutes. Sent only by a server that knows its time zone; the device adopts it, which keeps local dates right across daylight saving changes. |
+| `packed_uploads` | Optional. `1`: the server takes packed drives (below). |
 
 ### `PUT /api/canary/profile?hash=H`
 
@@ -122,6 +123,27 @@ and says where it is; the device carries on from there. The piece that makes `re
 
 Uploading the same drive again is harmless: a server that already has it answers
 `"complete": true` straight away.
+
+### Packed drives
+
+A server that puts `"packed_uploads": 1` in its check-in reply takes long drives packed, about a
+sixth of the bytes, which matters most when the drive goes through the phone's Bluetooth link.
+The device packs a recording larger than 32 KB once, keeps the packed copy until the server has
+all of it, and adds to the status and chunk requests:
+
+| Parameter | Meaning |
+| --- | --- |
+| `enc` | `cnz` |
+| `rawsize` | Size of the recording itself, in bytes |
+| `rawcrc` | CRC-32 of the recording itself, in hex |
+
+`offset`, `total` and `crc` then count the packed bytes. The packed form is the recording with the
+time of every data line (`<ms> <reading> <value>`) written as the step from the data line before
+(the first from 0), every other byte unchanged, deflated in pieces that are each a complete gzip
+member, one after another: any gzip reader reads them as one stream. To unpack, add the steps back
+up. The result must have `rawsize` bytes and the CRC `rawcrc`; a server that gets anything else
+answers 422, and the device then sends drives unpacked until it restarts. The same drive may
+arrive packed after an unpacked start or the other way round; a server keeps the two apart.
 
 ## Errors
 

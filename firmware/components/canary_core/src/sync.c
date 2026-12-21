@@ -224,6 +224,8 @@ static bool checkin(cn_engine *e, bool *have_profile)
     if (ok) {
         cJSON *d = cJSON_Parse(r.body ? r.body : "");
         *have_profile = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(d, "have_profile"));
+        const cJSON *packs = cJSON_GetObjectItemCaseSensitive(d, "packed_uploads");
+        e->sync.server_packs = cJSON_IsNumber(packs) && packs->valuedouble >= 1;
         const cJSON *odo = cJSON_GetObjectItemCaseSensitive(d, "odometer");
         if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(odo, "recorded"))) {
             const cJSON *v = cJSON_GetObjectItemCaseSensitive(odo, "value"), *u = cJSON_GetObjectItemCaseSensitive(odo, "unit");
@@ -282,29 +284,111 @@ static long json_long(const char *body, const char *key, long dflt)
     return out;
 }
 
+static void pack_tick(void *ctx)
+{
+    cn_engine *e = ctx;
+    e->sync.last_activity_ms = now_ms(e); /* packing a long drive is work, not a hung upload */
+}
+
+/* A drive packed for upload: "<id>.cnz", with the recording's size and CRC in "<id>.cns". Made once,
+ * kept until the server has it all, so an interrupted upload resumes on the same bytes. */
+static bool packed(cn_engine *e, const char *id, char **cnz, long *raw_size, uint32_t *raw_crc)
+{
+    char *raw = cn_trip_path(e, id, "cnl"), *z = cn_trip_path(e, id, "cnz"), *sum = cn_trip_path(e, id, "cns");
+    bool ok = false;
+    if (raw && z && sum) {
+        char *have = cn_read_file(sum, NULL);
+        unsigned long crc = 0;
+        FILE *zf = have ? fopen(z, "rb") : NULL;
+        if (zf) fclose(zf);
+        if (have && zf && sscanf(have, "%ld %lx", raw_size, &crc) == 2) {
+            *raw_crc = (uint32_t)crc;
+            ok = true;
+        } else if (!cn_pack_recording(raw, z, raw_crc, raw_size, pack_tick, e)) {
+            cn_log(e, 'w', "Could not pack drive %s for upload; sending it as it is", id);
+        } else {
+            char line[40];
+            int n = snprintf(line, sizeof(line), "%ld %08lx\n", *raw_size, (unsigned long)*raw_crc);
+            ok = cn_write_file(sum, line, (size_t)n) == 0;
+        }
+        free(have);
+    }
+    if (ok) {
+        *cnz = z;
+        z = NULL;
+    }
+    free(raw);
+    free(z);
+    free(sum);
+    return ok;
+}
+
+static void unpack_files(cn_engine *e, const char *id)
+{
+    char *z = cn_trip_path(e, id, "cnz"), *sum = cn_trip_path(e, id, "cns");
+    if (z) remove(z);
+    if (sum) remove(sum);
+    free(z);
+    free(sum);
+}
+
 static bool upload_trip(cn_engine *e, const cn_trip_info *ti)
 {
     char *file = cn_trip_path(e, ti->id, "cnl");
     if (!file) return false;
     FILE *f = fopen(file, "rb");
-    free(file);
     if (!f) {
         /* the raw file is gone; nothing to send, stop asking */
+        free(file);
+        unpack_files(e, ti->id);
         cn_trip_mark_uploaded(e, ti->id, 0, true);
         return true;
     }
     fseek(f, 0, SEEK_END);
     long total = ftell(f);
-    char path[240];
+    /* A server that takes packed drives gets a long one packed: about a sixth of the bytes, which over the
+     * phone's Bluetooth link is the difference between minutes and most of an hour. */
+    char enc[96] = "";
+    long raw_size = 0;
+    uint32_t raw_crc = 0;
+    char *cnz = NULL;
+    if (e->sync.server_packs && !e->sync.pack_refused && total > 32 * 1024 && packed(e, ti->id, &cnz, &raw_size, &raw_crc)) {
+        FILE *zf = fopen(cnz, "rb");
+        if (zf && raw_size == total) {
+            fclose(f);
+            f = zf;
+            fseek(f, 0, SEEK_END);
+            total = ftell(f);
+            snprintf(enc, sizeof(enc), "&enc=cnz&rawsize=%ld&rawcrc=%08lx", raw_size, (unsigned long)raw_crc);
+        } else {
+            if (zf) fclose(zf);
+            unpack_files(e, ti->id); /* out of date (the recording changed since): pack it again next time */
+        }
+    }
+    free(cnz);
+    free(file);
+    char path[300];
     cn_http_resp r;
-    snprintf(path, sizeof(path), "/api/canary/trips/%s/status?vehicleId=%d", ti->id, e->cfg.gb_vehicle_id);
+    snprintf(path, sizeof(path), "/api/canary/trips/%s/status?vehicleId=%d%s", ti->id, e->cfg.gb_vehicle_id, enc);
     int st = request(e, "GET", path, NULL, NULL, 0, &r);
     long offset = st == 200 && !looks_like_html(&r) ? json_long(r.body, "received", 0) : -1;
     if (offset < 0) set_error(e, "trip upload: %s", explain(e, st, &r));
+    bool already = false;
+    if (offset >= 0) {
+        cJSON *d = cJSON_Parse(r.body ? r.body : "");
+        already = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(d, "complete"));
+        cJSON_Delete(d);
+    }
     free(r.body);
     if (offset < 0) {
         fclose(f);
         return false;
+    }
+    if (already) { /* the server has all of it already (an earlier attempt finished there) */
+        fclose(f);
+        unpack_files(e, ti->id);
+        cn_trip_mark_uploaded(e, ti->id, (uint64_t)total, true);
+        return true;
     }
     if (offset > total) offset = 0;
     uint8_t *buf = malloc(CHUNK);
@@ -330,10 +414,16 @@ static bool upload_trip(cn_engine *e, const cn_trip_info *ti)
         for (int i = 0; i < e->ntrips; i++) /* the clock may have been set since this copy was taken */
             if (!strcmp(e->trips[i].id, ti->id)) start = e->trips[i].start_wall;
         unlock(e);
-        snprintf(path, sizeof(path), "/api/canary/trips/%s/chunk?vehicleId=%d&offset=%ld&total=%ld&crc=%08x&device=%s&start=%lld", ti->id,
-                 e->cfg.gb_vehicle_id, offset, total, (unsigned)cn_crc32(0, buf, n), e->device_id, start);
+        snprintf(path, sizeof(path), "/api/canary/trips/%s/chunk?vehicleId=%d&offset=%ld&total=%ld&crc=%08x&device=%s&start=%lld%s", ti->id,
+                 e->cfg.gb_vehicle_id, offset, total, (unsigned)cn_crc32(0, buf, n), e->device_id, start, enc);
         st = request(e, "POST", path, "application/octet-stream", buf, n, &r);
         if (st != 200 || looks_like_html(&r)) {
+            if (enc[0] && st == 422) {
+                /* the packed drive did not unpack to the recording there: send drives as they are */
+                e->sync.pack_refused = true;
+                unpack_files(e, ti->id);
+                cn_log(e, 'w', "The server could not unpack drive %s; sending drives unpacked until restart", ti->id);
+            }
             set_error(e, "trip upload: %s", explain(e, st, &r));
             ok = false;
         } else {
@@ -359,7 +449,14 @@ static bool upload_trip(cn_engine *e, const cn_trip_info *ti)
     lock(e);
     e->sync.uploading[0] = 0;
     unlock(e);
-    if (complete) cn_log(e, 'i', "Trip %s uploaded (%ld kB)", ti->id, total / 1024);
+    if (complete) {
+        if (enc[0]) {
+            unpack_files(e, ti->id);
+            cn_log(e, 'i', "Trip %s uploaded (%ld kB, packed from %ld kB)", ti->id, total / 1024, raw_size / 1024);
+        } else {
+            cn_log(e, 'i', "Trip %s uploaded (%ld kB)", ti->id, total / 1024);
+        }
+    }
     return ok && complete;
 }
 

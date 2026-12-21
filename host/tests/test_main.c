@@ -8,6 +8,7 @@
 #include <dirent.h>
 #include <math.h>
 #include <stdlib.h>
+#include <ctype.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -391,6 +392,9 @@ typedef struct {
     bool crc_ok;
     int64_t server_time;
     int requests;
+    bool packs;       /* says it takes packed drives */
+    bool got_packed;  /* a chunk came with enc=cnz */
+    long raw_size;    /* from the packed upload's query */
 } fake_gb;
 
 static void reply(cn_http_resp *r, int status, const char *body)
@@ -431,8 +435,8 @@ static int fake_http(void *ctx, const cn_http_req *req, cn_http_resp *r)
         bool rec = mi > g->latest_mi;
         if (rec) g->latest_mi = mi;
         char body[200];
-        snprintf(body, sizeof(body), "{\"ok\":true,\"have_profile\":%s,\"odometer\":{\"recorded\":%s,\"value\":%.0f,\"unit\":\"mi\"}}",
-                 g->have_profile ? "true" : "false", rec ? "true" : "false", mi);
+        snprintf(body, sizeof(body), "{\"ok\":true,\"have_profile\":%s,\"odometer\":{\"recorded\":%s,\"value\":%.0f,\"unit\":\"mi\"}%s}",
+                 g->have_profile ? "true" : "false", rec ? "true" : "false", mi, g->packs ? ",\"packed_uploads\":1" : "");
         reply(r, 200, body);
     } else if (!strncmp(path, "/api/canary/profile", 19)) {
         g->profile_puts++;
@@ -455,6 +459,10 @@ static int fake_http(void *ctx, const cn_http_req *req, cn_http_resp *r)
             if (g->fail_chunk_at && g->chunk_posts == g->fail_chunk_at) {
                 g->fail_chunk_at = 0;
                 return -1;
+            }
+            if (cn_query_get(query + 1, "enc", q, sizeof(q)) && !strcmp(q, "cnz")) {
+                g->got_packed = true;
+                g->raw_size = cn_query_get(query + 1, "rawsize", q, sizeof(q)) ? atol(q) : -1;
             }
             long offset = cn_query_get(query + 1, "offset", q, sizeof(q)) ? atol(q) : -1;
             long total = cn_query_get(query + 1, "total", q, sizeof(q)) ? atol(q) : -1;
@@ -1098,7 +1106,7 @@ static void test_link(void)
     phone_send(&l, 'A', "GET\n/api/status\n\n\n", 19);
     CHECK(ph.kind == 'p' && strstr((char *)ph.buf + 5, "no "));
     /* a wrong code, five times, then even the right one waits a minute */
-    for (int i = 0; i < 5; i++) phone_send(&l, 'P', "code 000000\nabcdefabcdefabcdef12", 34);
+    for (int i = 0; i < 5; i++) phone_send(&l, 'P', "code 000000\nabcdefabcdefabcdef12", 32);
     CHECK(strstr((char *)ph.buf + 5, "no wrong pairing code") != NULL);
     char pair[80];
     snprintf(pair, sizeof pair, "code %s\nabcdefabcdefabcdef12", r.e->link_code);
@@ -1359,6 +1367,74 @@ static void test_ea888_more(void)
     }
     CHECK(fz && strstr(fz, ":3"));
     free(fz);
+    rig_stop(&r);
+
+    g_test = "packed uploads";
+    /* a recording with a last line cut short, packed and unpacked again */
+    const char *dir = "/tmp/canary-pack-test";
+    if (system("rm -rf /tmp/canary-pack-test && mkdir -p /tmp/canary-pack-test") != 0) abort();
+    {
+        FILE *f = fopen("/tmp/canary-pack-test/a.cnl", "wb");
+        fputs("#CNL 1\n#trip x\n#sig 0 rpm rpm fast Engine speed\n", f);
+        for (int i = 0; i < 20000; i++) fprintf(f, "%d %d %.6g\n", 618 + i * 50, i % 7, 800 + (i % 400) * 3.25);
+        fputs("!31000 mark {\"n\": 1, \"note\": \"rattle 2 3\"}\n1001234 3 14.6", f);
+        fclose(f);
+    }
+    uint32_t pcrc = 0;
+    long psize = 0;
+    CHECK(cn_pack_recording("/tmp/canary-pack-test/a.cnl", "/tmp/canary-pack-test/a.cnz", &pcrc, &psize, NULL, NULL));
+    size_t olen = 0, zlen = 0, ulen = 0;
+    char *orig = cn_read_file("/tmp/canary-pack-test/a.cnl", &olen);
+    char *zz = cn_read_file("/tmp/canary-pack-test/a.cnz", &zlen);
+    CHECK(orig && zz && psize == (long)olen && pcrc == cn_crc32(0, orig, olen) && zlen * 3 < olen);
+    CHECK(system("gzip -dc /tmp/canary-pack-test/a.cnz > /tmp/canary-pack-test/a.txt") == 0);
+    char *steps = cn_read_file("/tmp/canary-pack-test/a.txt", &ulen);
+    /* undo the steps: what Glovebox does, done here to check the bytes */
+    cn_buf back;
+    cn_buf_init(&back);
+    long long prev = 0;
+    for (size_t i = 0; steps && i < ulen;) {
+        size_t j = i;
+        while (j < ulen && steps[j] != '\n') j++;
+        char line[256];
+        snprintf(line, sizeof(line), "%.*s", (int)(j - i), steps + i);
+        char *sp = strchr(line, ' ');
+        if ((isdigit((unsigned char)line[0]) || line[0] == '-') && sp && strchr(sp + 1, ' ')) {
+            prev += atoll(line);
+            cn_buf_printf(&back, "%lld%s", prev, sp);
+        } else {
+            cn_buf_puts(&back, line);
+        }
+        if (j < ulen) cn_buf_puts(&back, "\n");
+        i = j + 1;
+    }
+    CHECK(back.p && back.len == olen && !memcmp(back.p, orig, olen));
+    cn_buf_free(&back);
+    free(steps);
+    free(zz);
+    free(orig);
+    {
+        FILE *f = fopen("/tmp/canary-pack-test/b.cnl", "wb");
+        fputs("#CNL 1\n618 0 800\n620 0\n", f); /* a data line that is not "time reading value" */
+        fclose(f);
+    }
+    CHECK(!cn_pack_recording("/tmp/canary-pack-test/b.cnl", "/tmp/canary-pack-test/b.cnz", NULL, NULL, NULL, NULL));
+    CHECK(access("/tmp/canary-pack-test/b.cnz", F_OK) != 0 && access("/tmp/canary-pack-test/b.cnz.tmp", F_OK) != 0);
+    (void)dir;
+
+    /* a server that takes packed drives gets one; one that does not, the recording as it is */
+    rig_start(&r, "packed", NULL, 12, true);
+    r.gb.packs = true;
+    rig_run(&r, 12 * 60 + 240, true);
+    CHECK(r.e->ntrips == 1 && r.e->trips[0].uploaded_at > 0 && r.gb.got_packed && r.gb.crc_ok);
+    char *raw1 = cn_trip_path(r.e, r.e->trips[0].id, "cnl"), *z1 = cn_trip_path(r.e, r.e->trips[0].id, "cnz");
+    size_t rawlen = 0;
+    char *rawb = cn_read_file(raw1, &rawlen);
+    CHECK(rawb && r.gb.raw_size == (long)rawlen && r.gb.trip_data.len * 3 < rawlen && access(z1, F_OK) != 0);
+    CHECK(logged(r.e, "packed from"));
+    free(rawb);
+    free(raw1);
+    free(z1);
     rig_stop(&r);
 }
 
