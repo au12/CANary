@@ -29,6 +29,11 @@ typedef struct {
     bool lp_sensor_dead;    /* the low-side fuel pressure identifier answers a constant 0 */
     bool filler_dtc;        /* the instrument cluster lists FFFF3C as a code on every sweep (it read U3FFF) */
     double preign_per_hour; /* pre-ignition events per hour of hard driving at low engine speed, cylinder 4 */
+    double oil_margin_mm;   /* how far the oil sits above the engine's minimum (default 20; below 0 = low on oil) */
+    double battery_soc;     /* the battery monitor's charge at the first start, percent (default 78) */
+    double oil_wear_km;     /* the cluster's oil wear counter at the start (default 120) */
+    double oil_reset_km;    /* odometer reading at which the oil service is reset on the dash (0 = never) */
+    double pump_effort;     /* extra fuel pump drive under load, percent (a weak pump, 25 = near its limit) */
 } simcar_cfg;
 
 typedef struct simcar simcar;

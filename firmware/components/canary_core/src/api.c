@@ -119,6 +119,7 @@ static void api_status(cn_engine *e, cn_api_resp *r)
     int assessed = 0;
     int available = 0;
     for (int i = 0; i < p->nmonitors; i++) {
+        if (p->monitors[i].watch) continue; /* followed, not judged */
         if (p->monitors[i].enabled && p->monitors[i].status != CN_SEV_NODATA) assessed++;
         if (p->monitors[i].enabled && !p->monitors[i].unavailable) available++;
     }
@@ -283,6 +284,7 @@ static void api_findings(cn_engine *e, cn_api_resp *r)
         cn_jw_kstr(&w, "title", m->title);
         cn_jw_kstr(&w, "headline", cn_monitor_headline(m));
         cn_jw_kstr(&w, "category", m->category);
+        if (m->watch) cn_jw_kbool(&w, "watch", true);
         bool off = !m->enabled || (m->unavailable && m->status == CN_SEV_NODATA);
         cn_jw_kstr(&w, "status", off ? "unavailable" : cn_sev_name(m->status));
         cn_jw_knum(&w, "value", m->has_result ? m->result : NAN, m->dec + 1);

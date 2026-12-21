@@ -101,6 +101,11 @@ int main(int argc, char **argv)
         cfg.cat_wear = 0.35;
         cfg.weak_battery = 0.9;
         cfg.abs_dtcs = "C10B8";
+        cfg.oil_margin_mm = 3;          /* oil close to the engine's minimum */
+        cfg.battery_soc = 57;           /* starts drives low on charge */
+        cfg.pump_effort = 32;           /* a tiring fuel pump */
+        cfg.misfire_rate = 0.4;         /* the odd misfire on cylinder 2 */
+        cfg.oil_reset_km = 165766 + 60; /* the oil service reset on the dash a few drives in */
     } else if (!strcmp(scenario, "bmw")) {
         cfg.bmw = true;
         cfg.vin = "WBA4B3C50GG123456";

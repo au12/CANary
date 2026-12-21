@@ -13,6 +13,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SOURCES = [
     ("generic-obd2", "Any car", "standard OBD-II readings"),
+    ("vw-mqb", "Volkswagen Group MQB", "the battery monitor and instrument cluster of MQB cars"),
     ("vw-ea888-gen3", "Volkswagen EA888 Gen 3", "readings specific to the 1.8 and 2.0 TSI"),
     ("bmw-n55", "BMW N55", "readings specific to the 3.0 turbo six"),
     ("vw-tiguan-mk2", "Volkswagen Tiguan (2018+)", "readings from its eight-speed automatic"),
@@ -87,10 +88,13 @@ def render():
         "[open an issue](https://github.com/au12/CANary/issues).",
         "",
     ]
-    checks, seen = [], set()
+    checks, watched, seen = [], [], set()
     for profile_id, who, what in SOURCES:
         doc = json.loads((ROOT / "profiles" / f"{profile_id}.json").read_text(encoding="utf-8"))
         for m in doc.get("monitors", []):
+            if m.get("watch"):  # followed without a verdict: listed on their own at the end
+                watched.append((m, profile_id, who))
+                continue
             if m["title"] in seen:  # the same check for another engine family: name the family
                 m = dict(m, title=f"{m['title']} ({who})")
             seen.add(m["title"])
@@ -154,6 +158,19 @@ def render():
                     out += [f"On the low side: {low['detail']}", ""]
                 if low.get("causes"):
                     out += ["Common causes: " + "; ".join(lower_first(c) for c in low["causes"]) + ".", ""]
+    if watched:
+        out += ["## Watched figures", "",
+                "Worked out like a check, drive by drive and week by week with a trend, but never judged: there is",
+                "no fair threshold for them, so they are shown on their own and not counted among the checks.", "",
+                "| Figure | Measures | Runs on |", "| --- | --- | --- |"]
+        for m, profile_id, who in watched:
+            out.append(f"| {m['title']} | {STATS.get(m.get('stat', 'mean'), m.get('stat'))} `{cell(m['value'])}` while `{cell(m.get('when', '1'))}` | {who} |")
+        out.append("")
+        told = set()
+        for m, profile_id, who in watched:
+            if m.get("detail") and m["detail"] not in told:  # one paragraph for the per-cylinder ones
+                told.add(m["detail"])
+                out += [f"**{m['title'].split(', cylinder')[0]}.** {m['detail']}", ""]
     return "\n".join(out).rstrip() + "\n"
 
 

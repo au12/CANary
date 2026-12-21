@@ -284,6 +284,7 @@ typedef struct {
     uint16_t code; /* PID, DID or CN_DEV_* */
     uint16_t bit;
     bool sign, lsb;
+    bool full;     /* "full": every raw value is a reading, all bits set too (a duty that can reach 100 %) */
     double mul, div, add;
     cn_expr *calc;
     int16_t req; /* index into requests, -1 for device/calc */
@@ -304,7 +305,7 @@ typedef struct {
     bool extended; /* "tier": "extended": recorded and shown, used by no check */
     char service[12];      /* "service": {"item": ...}: a service counter of the car's own, e.g. "oil" */
     char service_name[32];
-    uint8_t service_measures; /* 1 distance left (km), 2 days left */
+    uint8_t service_measures; /* 1 distance left (km), 2 days left, 3 counts up since the service (a reset drops it to 0) */
     bool verified;            /* the profile names cars this reading was confirmed on */
     bool moves;               /* "moves": true: a live measurement that cannot sit on one exact value for a whole
                                  drive; a check measuring it waits until it has changed (see cn_monitors_tick) */
@@ -369,6 +370,7 @@ typedef struct {
     cn_expr *when, *value;
     cn_mon_text says[2]; /* [0] the default and the "too high" side; [1] the "too low" side of a two-sided check */
     bool two_sided;      /* the profile gave a "low" set */
+    bool watch;          /* "watch": a figure followed drive by drive, never judged and not counted among the checks */
     char *ok_text;
     char *needs; /* the driving this check waits for, completing "needs N of ..." */
     bool enabled;

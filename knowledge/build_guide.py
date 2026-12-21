@@ -294,6 +294,43 @@ S["tcc_slip_abs"] = dict(S["tcc_slip"], what="Torque converter slip, as a size r
 S["tcc_state"] = dict(what="Whether the torque converter's lock-up clutch is open, slipping in a controlled way, or fully locked, as the gearbox reports it.")
 S["water_pump_rpm"] = dict(what="Speed of the electric water pump, on engines that have one. The engine computer runs it slowly when cold and faster when hot.")
 S["fuel_temp"] = dict(what="Temperature of the fuel. Very hot fuel can vapour-lock a pump, which shows as stalling or a hard restart on a hot day.")
+S["battery_soc"] = dict(
+    what="How charged the 12 V battery is, by the battery monitor on its negative terminal, which counts the charge going in and out.",
+    normal=dict(lo=60, hi=100, basis="min", when="at the start of a drive",
+                note="Volkswagen's energy management keeps a healthy battery at about 70 to 85 %."),
+    low=dict(means="Below about 60 % the car switches off start-stop, and lower still it sheds comfort features to save enough for the next start.",
+             causes=["Short drives that do not put back what starting took", "Something drawing current while parked", "An ageing battery", "Charging system fault"],
+             check=["Compare after a drive of half an hour or more", "Have the battery tested, and a parasitic drain test done if it keeps starting low"]))
+S["battery_resistance"] = dict(
+    what="The battery's internal resistance, as the battery monitor measures it during engine starts. It rises slowly as a battery ages.",
+    extra="What matters is the trend: a battery whose resistance has climbed well above where it started struggles first on a cold morning.")
+S["dash_oil_thermal_wear"] = dict(
+    what="The instrument cluster's count of how much the oil has aged since the oil service was last reset: kilometres, weighted up for hot, hard use.",
+    extra="It goes back to 0 when the oil service is reset on the dash. Glovebox watches for that and offers to log the oil change.")
+for i in range(1, 5):
+    S[f"misfire_life_c{i}"] = dict(ref="misfire_life_cyl")
+S["misfire_life_cyl"] = dict(
+    what="How many misfires the engine computer has counted on this cylinder since new.",
+    extra="The count only goes up. Its rise per drive, which the Watched list shows for each cylinder, tells which cylinder misfires most, long before a misfire is bad enough to light the check engine light.")
+S["oil_level"] = dict(
+    what="The oil level, from the sensor in the sump, while the car is driven. It moves with acceleration, braking and corners; the oil level check takes the middle of many readings on a steady drive.",
+    extra="Compare it with the engine's minimum: the gap between the two is what matters, not the figure on its own.")
+S["oil_level_min"] = dict(what="The lowest oil level the engine computer accepts for the conditions. Below it, the dash asks for oil.")
+S["fuel_pump_duty"] = dict(
+    what="How hard the engine computer tells the in-tank fuel pump to run, as a share of its maximum.",
+    normal=dict(lo=20, hi=85, basis="max", when="under load", note="On a stock EA888 it stays well clear of 100 % even at full throttle."),
+    high=dict(means="A pump driven close to its maximum is either asked for more than it can give, or getting weak.",
+              causes=["Ageing in-tank fuel pump", "Clogged fuel filter", "Low voltage at the pump", "Fuel demand raised by a tune"],
+              check=["Note whether it happens at full throttle only", "Have the pump's delivery tested and the fuel filter checked"]))
+S["oil_pressure"] = dict(
+    what="Engine oil pressure, on engines whose computer reports it.",
+    normal=dict(lo=150, hi=550, basis="avg", when="above 3000 rpm with warm oil", note="The EA888's oil pump switches between a low and a high pressure stage."),
+    low=dict(means="Low oil pressure at speed starves the bearings, turbocharger and cam phasers.",
+             causes=["Low oil level", "Worn oil pump or its control valve", "Wrong oil viscosity", "Worn engine bearings"],
+             check=["Check the oil level now", "Have pressure confirmed with a mechanical gauge"], urgency="Stop driving if the car shows an oil pressure warning."))
+S["fuel_in_oil"] = dict(
+    what="The engine computer's estimate of how much fuel has washed into the oil. Direct injection adds a little on every cold start; a properly hot drive boils it off.",
+    extra="A figure that stays up drive after drive means mostly short, cold drives, which thin the oil: take a longer drive now and then, or change the oil sooner.")
 
 # ───────────────────────── checks: what to check first ─────────────────────────
 # The causes are in the profiles next to each check; this adds the order to look in, and how soon.
@@ -328,6 +365,18 @@ C = {
     "rail_pressure_low": dict(first=["Look at low-side fuel pressure on the same drive", "Have the high-pressure pump checked if the low side is fine"], urgency="soon"),
     "lp_fuel_low": dict(first=["Check when the fuel filter was last changed (if it has one outside the tank)", "Have the tank pump's delivery tested"], urgency="soon"),
     "oil_pressure_low": dict(first=["Check the oil level now", "Stop driving if the car shows an oil pressure warning", "Have pressure confirmed with a mechanical gauge"], urgency="now"),
+    "oil_level_low": dict(first=["Check the dipstick on level ground with the engine off for a few minutes, and top up to the mark",
+                                 "Note how much it took and when: Glovebox's notes are a good place",
+                                 "If it keeps falling between oil changes, ask a VW specialist about oil consumption (piston rings, PCV valve)"],
+                          urgency="soon"),
+    "battery_charge_low": dict(first=["Take a drive of half an hour or more and see whether the next start is higher",
+                                      "Have the battery tested; a battery over about five years old is often the answer",
+                                      "If it keeps starting low after long drives, have a parasitic drain test done"],
+                               urgency="soon"),
+    "fuel_pump_effort": dict(first=["Check when the fuel filter was last changed, if the car has one outside the tank",
+                                    "Look for codes about fuel pressure (P0087, P0191) or the fuel pump module",
+                                    "Have the tank pump's delivery tested"],
+                             urgency="watch"),
     "trans_temp_high": dict(first=["Note what you were doing (towing, traffic, climbs)", "Check when the transmission fluid was last changed"], urgency="soon"),
     "tcc_slip_cruise": dict(first=["Note the speed and gear when you feel a shudder or hesitation", "Ask a dealer about software updates and bulletins for the gearbox", "Ask when the fluid was last changed"], urgency="soon"),
 }

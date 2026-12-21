@@ -140,6 +140,121 @@
      "div": 50
     }
    ]
+  },
+  {
+   "id": "battery_soc",
+   "name": "Battery charge (battery monitor)",
+   "unit": "%",
+   "group": "electrical",
+   "rate": "slow",
+   "dec": 0,
+   "min": 0,
+   "max": 100,
+   "src": [
+    {
+     "uds": "2A0C",
+     "ecu": "gateway"
+    }
+   ]
+  },
+  {
+   "id": "battery_resistance",
+   "name": "Battery internal resistance",
+   "unit": "mΩ",
+   "group": "electrical",
+   "rate": "rare",
+   "dec": 1,
+   "min": 0.5,
+   "max": 50,
+   "src": [
+    {
+     "uds": "2A0E",
+     "ecu": "gateway",
+     "mul": 0.2
+    }
+   ]
+  },
+  {
+   "id": "dash_oil_thermal_wear",
+   "name": "Oil wear since the oil service",
+   "unit": "km",
+   "group": "engine",
+   "rate": "slow",
+   "dec": 0,
+   "min": 0,
+   "max": 65000,
+   "src": [
+    {
+     "uds": "224B",
+     "ecu": "cluster",
+     "len": 16
+    }
+   ],
+   "service": {
+    "item": "oil",
+    "name": "Oil service",
+    "measures": "since"
+   }
+  }
+ ],
+ "monitors": [
+  {
+   "id": "battery_charge_low",
+   "title": "Battery charge",
+   "alert": "Battery low on charge",
+   "category": "Electrical",
+   "needs": "the start of a drive",
+   "value": "battery_soc",
+   "stat": "first",
+   "min_time_s": 2,
+   "unit": "%",
+   "dec": 0,
+   "levels": [
+    {
+     "severity": "warning",
+     "lt": 50
+    },
+    {
+     "severity": "advisory",
+     "lt": 60
+    }
+   ],
+   "summary": "The battery started this drive at {value} charge, by the car's own battery monitor.",
+   "ok": "The battery started this drive at {value} charge.",
+   "detail": "The battery monitor on the negative terminal counts the charge going in and out. Volkswagen's energy management keeps a healthy battery at about 70 to 85 %; below about 60 % it switches off start-stop and, lower still, comfort features to keep enough for the next start. A battery that keeps starting drives low is being drained while parked, or is not recharged by the kind of driving the car gets, or is near the end of its life.",
+   "causes": [
+    "Short drives that do not put back what starting took",
+    "Something drawing current while parked (a dash camera, a module that does not go to sleep)",
+    "An ageing battery",
+    "Charging system fault"
+   ]
+  },
+  {
+   "id": "battery_resistance_trend",
+   "title": "Battery internal resistance",
+   "category": "Electrical",
+   "watch": true,
+   "when": "rpm > 400",
+   "value": "battery_resistance",
+   "stat": "last",
+   "min_time_s": 5,
+   "unit": "mΩ",
+   "dec": 1,
+   "ok": "{value} by the battery monitor's latest measurement.",
+   "detail": "The battery monitor measures the battery's internal resistance during engine starts. It rises slowly as a battery ages; a battery that has climbed well above where it started will struggle on a cold morning first."
+  },
+  {
+   "id": "oil_wear_trend",
+   "title": "Oil wear since the oil service",
+   "category": "Lubrication",
+   "watch": true,
+   "value": "dash_oil_thermal_wear",
+   "stat": "last",
+   "min_time_s": 2,
+   "unit": "km",
+   "dec": 0,
+   "ok": "{value} of oil wear since the oil service, as the car counts it.",
+   "detail": "The instrument cluster counts how much the oil has aged since the oil service was last reset: kilometres, weighted up for hot, hard use. It goes back to 0 when the oil service is reset on the dash, which is how Glovebox notices an oil change."
   }
  ]
 }

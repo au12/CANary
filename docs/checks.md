@@ -23,6 +23,7 @@ specifications. If your car proves one of them wrong, please
 | [Fuel mixture, bank to bank](#fuel-mixture-bank-to-bank) | Cylinder banks disagree on fuel | Any car | Warning |
 | [High-pressure fuel](#high-pressure-fuel) | Fuel rail pressure below target | Volkswagen EA888 Gen 3 | Critical |
 | [Low-pressure fuel](#low-pressure-fuel) | Low-side fuel pressure low | Volkswagen EA888 Gen 3 | Critical |
+| [Fuel pump effort](#fuel-pump-effort) | Fuel pump working near its limit | Volkswagen EA888 Gen 3 | Advisory |
 | [Low-pressure fuel (BMW N55)](#low-pressure-fuel-bmw-n55) | Low-side fuel pressure low | BMW N55 | Critical |
 | [Knock control](#knock-control) | Engine pulling ignition timing | Volkswagen EA888 Gen 3 | Critical |
 | [Knock, cylinder to cylinder](#knock-cylinder-to-cylinder) | One cylinder knocks more than the others | Volkswagen EA888 Gen 3 | Warning |
@@ -37,6 +38,7 @@ specifications. If your car proves one of them wrong, please
 | [Coolant temperature](#coolant-temperature) | Engine running hot | Any car | Critical |
 | [Warm-up time](#warm-up-time) | Slow to warm up | Any car | Warning |
 | [Oil temperature](#oil-temperature) | Oil running hot | Any car | Critical |
+| [Oil level](#oil-level) | Oil level low | Volkswagen EA888 Gen 3 | Warning |
 | [Oil pressure](#oil-pressure) | Oil pressure low | BMW N55 | Critical |
 | [Transmission temperature](#transmission-temperature) | Transmission running hot | BMW N55 | Critical |
 | [Transmission temperature (Volkswagen Tiguan (2018+))](#transmission-temperature-volkswagen-tiguan-2018) | Transmission running hot | Volkswagen Tiguan (2018+) | Critical |
@@ -45,6 +47,7 @@ specifications. If your car proves one of them wrong, please
 | [Over-voltage](#over-voltage) | Charging voltage too high | Any car | Critical |
 | [Battery at rest](#battery-at-rest) | Battery low after standing | Any car | Warning |
 | [Battery while starting](#battery-while-starting) | Battery sags hard while starting | Any car | Warning |
+| [Battery charge](#battery-charge) | Battery low on charge | Volkswagen Group MQB | Warning |
 | [Catalyst temperature](#catalyst-temperature) | Catalyst running hot | Any car | Critical |
 | [Self-test history](#self-test-history) | Trouble codes were cleared recently | Any car | Advisory |
 
@@ -191,6 +194,22 @@ Reports **Low-side fuel pressure low**.
 The in-tank pump feeds the high-pressure pump. If it sags, the engine leans out under load.
 
 Common causes: in-tank fuel pump; fuel pump control module; clogged fuel filter.
+
+### Fuel pump effort
+
+Reports **Fuel pump working near its limit**.
+
+| | |
+| --- | --- |
+| Counts while | accelerating above 1500 rpm: `rpm > 1500 && engine_load > 50` |
+| Measures | the 95th percentile of `fuel_pump_duty` |
+| Verdict | needs 20 seconds in total |
+| Advisory, warning, critical | above 90%, none, none |
+| Profile | `vw-ea888-gen3`, id `fuel_pump_effort` |
+
+The engine tells the in-tank pump how hard to run for the pressure it wants. A healthy pump on a stock engine has plenty in hand; one driven close to its maximum is either asked for more than it can give (a tune, a blocked filter) or getting weak. Most Tiguans have no low-side pressure sensor, so the pump's effort is the best early sign.
+
+Common causes: ageing in-tank fuel pump; clogged fuel filter; low voltage at the pump (wiring, connector, fuel pump control module); fuel demand raised by a tune.
 
 ### Low-pressure fuel (BMW N55)
 
@@ -424,6 +443,22 @@ Oil this hot thins out and breaks down quickly.
 
 Common causes: sustained high load or towing; low oil level; oil cooler or its coolant supply.
 
+### Oil level
+
+Reports **Oil level low**.
+
+| | |
+| --- | --- |
+| Counts while | steady driving above 50 km/h with a warm engine: `speed > 50 && coolant_temp > 80 && accel_pedal < 50` |
+| Measures | the median of `oil_level - oil_level_min` |
+| Verdict | needs 2 minutes in total |
+| Advisory, warning, critical | below 5 mm, below 0 mm, none |
+| Profile | `vw-ea888-gen3`, id `oil_level_low` |
+
+The oil level sensor in the sump measures the level while the car is driven, and the engine computer works out the lowest level it accepts for the conditions. Below it, the dash asks for oil. The EA888 is known to burn some oil, more as it ages, so a level that keeps falling between oil changes is worth topping up and watching.
+
+Common causes: oil burnt or leaked since the last oil change or top-up (check the dipstick on level ground, engine off for a few minutes); oil consumption from piston rings or the crankcase ventilation (PCV) valve; A leak at the oil filter housing, timing cover or oil pan.
+
 ### Oil pressure
 
 Reports **Oil pressure low**.
@@ -556,6 +591,22 @@ The starter draws a lot of current for about a second. A healthy battery holds a
 
 Common causes: ageing battery (most batteries last 4 to 6 years); corroded or loose battery or ground cables; very cold weather; A failing starter motor drawing too much.
 
+### Battery charge
+
+Reports **Battery low on charge**.
+
+| | |
+| --- | --- |
+| Counts while | the start of a drive: `1` |
+| Measures | the first value of `battery_soc` |
+| Verdict | needs 2 seconds in total |
+| Advisory, warning, critical | below 60%, below 50%, none |
+| Profile | `vw-mqb`, id `battery_charge_low` |
+
+The battery monitor on the negative terminal counts the charge going in and out. Volkswagen's energy management keeps a healthy battery at about 70 to 85 %; below about 60 % it switches off start-stop and, lower still, comfort features to keep enough for the next start. A battery that keeps starting drives low is being drained while parked, or is not recharged by the kind of driving the car gets, or is near the end of its life.
+
+Common causes: short drives that do not put back what starting took; something drawing current while parked (a dash camera, a module that does not go to sleep); an ageing battery; charging system fault.
+
 ## Exhaust
 
 ### Catalyst temperature
@@ -591,3 +642,29 @@ Reports **Trouble codes were cleared recently**.
 After a clear (or a battery disconnect) the self-tests start over. A fault can be present without a code until they have run again.
 
 Common causes: battery was disconnected or replaced; codes were erased with a scan tool.
+
+## Watched figures
+
+Worked out like a check, drive by drive and week by week with a trend, but never judged: there is
+no fair threshold for them, so they are shown on their own and not counted among the checks.
+
+| Figure | Measures | Runs on |
+| --- | --- | --- |
+| Battery internal resistance | the latest value of `battery_resistance` while `rpm > 400` | Volkswagen Group MQB |
+| Oil wear since the oil service | the latest value of `dash_oil_thermal_wear` while `1` | Volkswagen Group MQB |
+| Misfires counted, cylinder 1 | the change over the drive in `misfire_life_c1` while `rpm > 400` | Volkswagen EA888 Gen 3 |
+| Misfires counted, cylinder 2 | the change over the drive in `misfire_life_c2` while `rpm > 400` | Volkswagen EA888 Gen 3 |
+| Misfires counted, cylinder 3 | the change over the drive in `misfire_life_c3` while `rpm > 400` | Volkswagen EA888 Gen 3 |
+| Misfires counted, cylinder 4 | the change over the drive in `misfire_life_c4` while `rpm > 400` | Volkswagen EA888 Gen 3 |
+| Fuel in the oil | the highest value of `fuel_in_oil` while `rpm > 400` | Volkswagen EA888 Gen 3 |
+| Oil pressure above 3000 rpm | the median of `oil_pressure` while `rpm > 3000 && oil_temp > 80` | Volkswagen EA888 Gen 3 |
+
+**Battery internal resistance.** The battery monitor measures the battery's internal resistance during engine starts. It rises slowly as a battery ages; a battery that has climbed well above where it started will struggle on a cold morning first.
+
+**Oil wear since the oil service.** The instrument cluster counts how much the oil has aged since the oil service was last reset: kilometres, weighted up for hot, hard use. It goes back to 0 when the oil service is reset on the dash, which is how Glovebox notices an oil change.
+
+**Misfires counted.** The engine computer keeps a count of misfires per cylinder over the life of the engine. Watching how much each count rises shows which cylinder misfires most, long before a misfire is bad enough to light the check-engine light: a coil, plug or injector on its way out shows up as one cylinder pulling ahead.
+
+**Fuel in the oil.** Direct injection washes a little fuel into the oil on cold starts, and the engine computer estimates how much is there. A drive that gets the oil properly hot boils it off again, and the estimate falls back to 0. A figure that stays up drive after drive means mostly short, cold drives: thinner oil, and a reason to take a longer drive now and then or change the oil sooner.
+
+**Oil pressure above 3000 rpm.** With warm oil above 3000 rpm the EA888's oil pump runs at its high pressure stage. A pressure that falls over months at the same engine speed and oil temperature points to wear or a pump problem.

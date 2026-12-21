@@ -241,7 +241,7 @@ static void test_profiles(void)
     for (int i = 0; i < t->nmonitors; i++) {
         if (!t->monitors[i].enabled) printf("  monitor %s disabled: %s\n", t->monitors[i].id, t->monitors[i].why_disabled);
         CHECK(t->monitors[i].enabled);
-        CHECK(t->monitors[i].nlevels > 0);
+        CHECK(t->monitors[i].watch ? t->monitors[i].nlevels == 0 : t->monitors[i].nlevels > 0); /* a watched figure is never judged */
     }
     for (int i = 0; i < g->nmonitors; i++) CHECK(g->monitors[i].enabled);
     CHECK(strlen(t->hash) == 8 && strcmp(t->hash, g->hash) != 0);
@@ -275,7 +275,7 @@ static void test_profiles(void)
         CHECK(q != NULL);
         for (int i = 0; q && i < q->nmonitors; i++) {
             if (!q->monitors[i].enabled) printf("  profile %s, check %s: %s\n", id, q->monitors[i].id, q->monitors[i].why_disabled);
-            CHECK(q->monitors[i].enabled && q->monitors[i].nlevels > 0 && q->monitors[i].title[0]);
+            CHECK(q->monitors[i].enabled && (q->monitors[i].watch || q->monitors[i].nlevels > 0) && q->monitors[i].title[0]);
         }
         cn_profile_free(q);
         shipped++;
@@ -1303,6 +1303,39 @@ static bool logged(cn_engine *e, const char *text)
     return false;
 }
 
+static void test_ea888_more(void)
+{
+    g_test = "oil, battery and fuel pump";
+    rig r;
+    rig_start(&r, "ea888ok", NULL, 12, true);
+    rig_run(&r, 12 * 60 - 20, true);
+    cn_monitor *ol = mon(r.e, "oil_level_low"), *bc = mon(r.e, "battery_charge_low"), *fp = mon(r.e, "fuel_pump_effort");
+    cn_monitor *ow = mon(r.e, "oil_wear_trend"), *m2 = mon(r.e, "misfires_counted_c2");
+    CHECK(bc->status == CN_SEV_OK && bc->result >= 75);
+    CHECK(ol->status == CN_SEV_OK && ol->result > 10 && ol->n > 240); /* the median over steady, warm driving */
+    CHECK(fp->status == CN_SEV_OK && fp->result < 90);
+    CHECK(ow->watch && ow->has_result && ow->result >= 120 && m2->watch && m2->nlevels == 0);
+    CHECK(sig(r.e, "misfire_c3")->valid && sig(r.e, "misfire_life_c4")->valid && sig(r.e, "battery_soc")->valid);
+    cn_buf sb;
+    cn_buf_init(&sb);
+    cn_jw sw;
+    cn_jw_init(&sw, &sb);
+    cn_json_service(r.e, &sw);
+    CHECK(sb.p && !strstr(sb.p, "\"oil\"")); /* a counter since the service is not a countdown for Glovebox's reminder */
+    cn_buf_free(&sb);
+    rig_stop(&r);
+
+    simcar_cfg c1 = {.oil_margin_mm = -6, .battery_soc = 46, .pump_effort = 45, .misfire_rate = 3};
+    rig_start(&r, "ea888bad", &c1, 12, true);
+    rig_run(&r, 12 * 60 - 20, true);
+    ol = mon(r.e, "oil_level_low"), bc = mon(r.e, "battery_charge_low"), fp = mon(r.e, "fuel_pump_effort"), m2 = mon(r.e, "misfires_counted_c2");
+    CHECK(bc->status == CN_SEV_WARNING);
+    CHECK(ol->status == CN_SEV_WARNING && ol->result < 0); /* below the engine's own minimum */
+    CHECK(fp->status == CN_SEV_ADVISORY && fp->result > 99); /* a pump driven flat out reads as such, not as "no value" */
+    CHECK(m2->status == CN_SEV_OK && m2->result >= 5);
+    rig_stop(&r);
+}
+
 static void test_real_car_lessons(void)
 {
     g_test = "no-value markers";
@@ -1550,7 +1583,7 @@ int main(void)
 {
     static void (*const tests[])(void) = {test_util, test_bits_and_dtcs, test_expr, test_profiles, test_monitor_math,
                                           test_healthy_drive, test_faulty_drive, test_generic_car, test_bmw, test_extras, test_adapter_requests, test_link, test_clock_and_errors,
-                                          test_real_car_lessons, test_power_loss};
+                                          test_real_car_lessons, test_ea888_more, test_power_loss};
     FILE *quiet = freopen("/dev/null", "w", stderr); /* engine log chatter */
     (void)quiet;
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {

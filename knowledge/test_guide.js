@@ -17,7 +17,7 @@ ok(!G.html(G.reading('x',{name:'<script>',about:'<b>'},null,fmt)).includes('<b>'
 // every reading in every profile resolves (refs) and every check has first steps
 const fs=require('fs'); const guide=require(__dirname+'/../knowledge/guide.json');
 for (const k of Object.keys(guide.signals)) { let e=guide.signals[k], d=0; while(e&&e.ref&&d<4){e=guide.signals[e.ref];d++;} ok(e && e.what, 'resolves '+k); }
-const ids=new Set(); for (const f of fs.readdirSync(__dirname+'/../profiles')) { if(!f.endsWith('.json'))continue; const p=JSON.parse(fs.readFileSync(__dirname+'/../profiles/'+f)); for(const m of p.monitors||[]) ids.add(m.id); for (const s of p.signals||[]) if(!s.tier && !guide.signals[s.id]) console.log('  no guide entry for reading', s.id); }
+const ids=new Set(); for (const f of fs.readdirSync(__dirname+'/../profiles')) { if(!f.endsWith('.json'))continue; const p=JSON.parse(fs.readFileSync(__dirname+'/../profiles/'+f)); for(const m of p.monitors||[]) if(!m.watch) ids.add(m.id); /* a watched figure is never a finding, so it has no first steps */ for (const s of p.signals||[]) if(!s.tier && !guide.signals[s.id]) console.log('  no guide entry for reading', s.id); }
 for (const id of ids) ok(guide.checks[id], 'check guidance for '+id);
 x=G.reading('coolant_temp',{unit:'°C'},{min:20,avg:40,max:55},fmt,{warm:false}); ok(x.verdict==='none' && /warm/.test(x.verdictText),'not judged while cold');
 x=G.reading('coolant_temp',{unit:'°C'},{min:20,avg:40,max:55},(v,u)=>u==='°C'?Math.round(v*9/5+32)+' °F':v+' '+u,{}); ok(/221 °F to 230 °F/.test(x.note),'figures in sentences follow the reader\'s units: '+x.note);

@@ -125,7 +125,7 @@ The EA888 profile adds the engine computer's own identifiers in front, in one li
 | `log` | `false` keeps the signal out of recordings |
 | `tier` | `"extended"` marks a reading that is recorded and shown but that no check uses. Imported readings carry it. An imported reading decoded exactly like a reading listed before it, from the same reply, is shown live but not recorded a second time. |
 | `moves` | `true` for a live measurement (a temperature, a pressure, boost) that cannot sit on one exact figure for a whole drive. A check whose value reads it directly counts only once it has changed during the drive, so a dead sensor or an identifier that answers a constant gives "not judged" instead of a verdict. Glovebox applies the same rule to the recording. |
-| `service` | `{"item": "oil", "name": "Oil service", "measures": "distance"}` marks one of the car's own service counters (`measures` is `distance` in km, or `days`). It is sent in the check-in so Glovebox can keep a reminder in step. |
+| `service` | `{"item": "oil", "name": "Oil service", "measures": "distance"}` marks one of the car's own service counters (`measures` is `distance` in km, or `days`). It is sent in the check-in so Glovebox can keep a reminder in step. `"measures": "since"` is a counter that counts up from the last service instead (Volkswagen's oil wear): it is not sent as a countdown, and Glovebox takes a drop to near 0 as the service having been reset on the dash, which it offers to log as a service record. |
 | `verified` | The cars this reading was confirmed on, as text: `["2016 BMW 435i xDrive Gran Coupe"]`. The Live page marks it. |
 | `about` | A sentence on what the reading is, where the name does not say enough |
 | `values` | For a reading that is a state rather than a quantity: what each number means |
@@ -149,6 +149,7 @@ Decoding, for `obd` and `uds`:
 | `sign` | false | Two's complement |
 | `lsb` | false | Bytes are least significant first |
 | `mul`, `div`, `add` | 1, 1, 0 | value = raw × `mul` ÷ `div` + `add` |
+| `full` | false | Every raw value is a reading. Without it a value with all its bits set (255, 65535, and for a signed figure the largest or smallest) is taken as the unit's "no value" marker and dropped. Set it for a figure that really can reach its maximum, such as a pump drive at 100 %. |
 
 ## Checks
 
@@ -183,6 +184,7 @@ Decoding, for `obd` and `uds`:
 | `min_time_s` | How long `when` must have held in total before there is a verdict |
 | `unit`, `dec` | For display |
 | `levels` | Up to six thresholds: `severity` (`advisory`, `warning`, `critical`) with one of `gt`, `ge`, `lt`, `le`. The most severe one that matches wins. |
+| `watch` | `true` makes it a watched figure instead of a check: worked out the same way, drive by drive and week by week with its trend, but never judged, so it has no `levels`. It is shown in its own list and not counted among the checks. For figures worth following that have no fair threshold, such as how many misfires each cylinder's counter added. Glovebox adds a watched `delta` up over the week. |
 | `summary` | One sentence when it fails. `{value}` is replaced by the figure in the reader's units. |
 | `ok` | One sentence when it passes |
 | `detail` | What it means, in a few sentences |
@@ -236,12 +238,14 @@ numbers          12  3.5
 signals          rpm  coolant_temp
 arithmetic       + - * / %        comparison   == != < <= > >=
 logic            && || !          grouping     ( )
-functions        abs(x)  min(a, b)  max(a, b)  if(condition, a, b)
+functions        abs(x)  min(a, b)  max(a, b)  if(condition, a, b)  known(x, fallback)
 ```
 
 Comparisons and logic give 1 or 0. A signal the car does not report, or whose last reading
 has gone stale, has no value, and any expression using it has no value either. So a check
-either works from real data or does not run; it never works from a guess.
+either works from real data or does not run; it never works from a guess. The one exception is
+`known(x, fallback)`, which gives `x` when it has a value and `fallback` otherwise: for a sum
+whose parts not every car reports, such as a misfire counter per cylinder.
 
 The same language is implemented in Glovebox. [`profiles/tests/expr_vectors.json`](../profiles/tests/expr_vectors.json)
 holds the cases both must pass; add to it when you find an edge.

@@ -37,6 +37,9 @@ struct simcar {
     bool ign, running;
     double speed, rpm, pedal, load, boost_target, boost_actual, coolant, oil, iat, vbat, off_for;
     double rail_target, rail_actual, lp_fuel, stft, ltft, advance, knock[4], misfire[4], misfire_acc;
+    double misfire_life[4]; /* the engine's lifetime misfire counters, by cylinder */
+    double soc, oil_wear, pump_duty, fuel_in_oil; /* battery monitor, cluster oil counter, fuel pump drive, fuel washed into the oil */
+    bool oil_reset_done;
     double cam_in_t, cam_in_a, cam_ex_t, cam_ex_a, odo, fuel_level, run_time, wastegate, fuel_rate;
     double preign[4], preign_acc;
     int gear;
@@ -66,6 +69,9 @@ simcar *simcar_create(const simcar_cfg *cfg)
     if (!c->cfg.vin) c->cfg.vin = "3VV2B7AX5JM012345";
     if (c->cfg.ambient_c == 0) c->cfg.ambient_c = 12;
     if (c->cfg.odometer_km == 0) c->cfg.odometer_km = 165766;
+    if (c->cfg.oil_margin_mm == 0) c->cfg.oil_margin_mm = 20;
+    c->soc = c->cfg.battery_soc > 0 ? c->cfg.battery_soc : 78;
+    c->oil_wear = c->cfg.oil_wear_km > 0 ? c->cfg.oil_wear_km : 120;
     c->rng = 12345;
     c->odo = c->cfg.odometer_km;
     c->coolant = c->oil = c->iat = c->cfg.ambient_c;
@@ -370,9 +376,17 @@ static void step(simcar *c)
         c->misfire_acc += c->cfg.misfire_rate / 60.0 * DT;
         if (c->misfire_acc >= 1) {
             c->misfire[1] += 1;
+            c->misfire_life[1] += 1;
             c->misfire_acc -= 1;
         }
     }
+    /* the in-tank pump runs harder with load; the battery charges while the engine runs */
+    c->pump_duty = 42 + c->load * 0.33 + (c->load > 50 ? c->cfg.pump_effort : 0);
+    if (c->pump_duty > 99.998) c->pump_duty = 99.998;
+    if (c->rpm > 400 && c->soc < 86) c->soc += DT * 0.0025;
+    /* cold starts wash fuel into the oil; hot oil boils it off */
+    if (c->rpm > 400) c->fuel_in_oil += c->oil < 60 ? DT * 0.0004 : -DT * 0.0015;
+    if (c->fuel_in_oil < 0) c->fuel_in_oil = 0;
     /* fuelling */
     bool at_idle = c->speed < 3 && c->rpm < 1100;
     c->ltft = 1.8 + c->cfg.idle_lean * (at_idle ? 0.7 : 0.12);
@@ -402,6 +416,11 @@ static void step(simcar *c)
     double v = c->cfg.charge_voltage > 0 ? c->cfg.charge_voltage : 14.25;
     c->vbat += (v - (at_idle ? 0.12 : 0) + (frand(c) - 0.5) * 0.06 - c->vbat) * DT / 1.5;
     c->odo += c->speed * DT / 3600.0;
+    c->oil_wear += c->speed * DT / 3600.0 * (c->oil > 100 ? 0.03 : 0.018);
+    if (c->cfg.oil_reset_km > 0 && !c->oil_reset_done && c->odo >= c->cfg.oil_reset_km) {
+        c->oil_wear = 0; /* the oil service reset on the dash */
+        c->oil_reset_done = true;
+    }
 }
 
 void simcar_advance(simcar *c, double t)
@@ -677,6 +696,18 @@ static int engine_did(simcar *c, uint16_t did, uint8_t *o)
     case 0x1716: return u16(o, 24 + c->preign[2]);
     case 0x1717: return u16(o, 39 + c->preign[3]);
     case 0xF42F: o[0] = (uint8_t)lround(c->fuel_level * 2.55); return 1;
+    case 0x1147: return u16(o, c->misfire[0]);                /* misfires per 1000 revolutions, firing order 1-3-4-2 */
+    case 0x1148: return u16(o, c->misfire[2]);
+    case 0x1149: return u16(o, c->misfire[3]);
+    case 0x114A: return u16(o, c->misfire[1]);
+    case 0x114F: return u16(o, 7800 + c->misfire_life[0]);    /* misfires since new */
+    case 0x1150: return u16(o, 9773 + c->misfire_life[2]);
+    case 0x1151: return u16(o, 6650 + c->misfire_life[3]);
+    case 0x1152: return u16(o, 8529 + c->misfire_life[1]);
+    case 0x11BA: return u16(o, (63 + c->cfg.oil_margin_mm + (frand(c) - 0.5) * 6) * 250); /* oil level, mm */
+    case 0x11BB: return u16(o, 63 * 250);                     /* the engine's minimum */
+    case 0x11A4: return u16(o, c->pump_duty / 0.0015258743);
+    case 0x1713: return u16(o, c->fuel_in_oil / 0.021333);
     case 0x1047: return u16(o, c->load * 3.5 * 10);
     case 0x105E: return u16(o, c->vbat * 50);
     case 0x10E0: {
@@ -858,6 +889,13 @@ static void module_request(simcar *c, uint32_t tx, const uint8_t *req, int len)
             respond(c, rx, tx, false, out, 6);
             return;
         }
+        if (did == 0x224B) { /* oil wear since the oil service */
+            uint32_t w = (uint32_t)lround(c->oil_wear);
+            out[3] = (uint8_t)(w >> 8);
+            out[4] = (uint8_t)w;
+            respond(c, rx, tx, false, out, 5);
+            return;
+        }
         if (did == 0x22B8) {
             uint32_t m = (uint32_t)(c->odo * 1000);
             out[3] = (uint8_t)(m >> 24);
@@ -865,6 +903,22 @@ static void module_request(simcar *c, uint32_t tx, const uint8_t *req, int len)
             out[5] = (uint8_t)(m >> 8);
             out[6] = (uint8_t)m;
             respond(c, rx, tx, false, out, 7);
+            return;
+        }
+    }
+    if (req[0] == 0x22 && len >= 3 && tx == 0x710) { /* the gateway's battery monitor */
+        uint16_t did = (uint16_t)((req[1] << 8) | req[2]);
+        out[0] = 0x62;
+        out[1] = req[1];
+        out[2] = req[2];
+        if (did == 0x2A0C) {
+            out[3] = (uint8_t)lround(c->soc);
+            respond(c, rx, tx, false, out, 4);
+            return;
+        }
+        if (did == 0x2A0E) {
+            out[3] = 27 + (c->cfg.weak_battery > 0 ? 15 : 0); /* 5.4 mOhm, worse for a tired battery */
+            respond(c, rx, tx, false, out, 4);
             return;
         }
     }

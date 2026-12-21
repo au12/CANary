@@ -449,7 +449,9 @@ const Health = {
     if (el) setHTML(el, this.render(S.st, f, d, db) + this.extras(t) + '<p class="footnote"><a href="#/usedcar">Checking a car before buying it?</a> CANary can look it over.</p>');
   },
   render(st, f, d, db) {
-    const mons = f.monitors;
+    /* watched figures are followed drive by drive, never judged: they get their own list */
+    const watched = f.monitors.filter(m => m.watch && m.status !== 'unavailable');
+    const mons = f.monitors.filter(m => !m.watch);
     const bad = mons.filter(m => RANK[m.status]).sort((a, b) => RANK[b.status] - RANK[a.status]);
     const passed = mons.filter(m => m.status === 'ok');
     const waiting = mons.filter(m => m.status === 'nodata');
@@ -523,6 +525,11 @@ const Health = {
     if (passed.length) {
       html += `<h2 class="group-title">Passed <small>${passed.length} ${plural(passed.length, 'check')} ${drive}</small></h2><div class="sheet">`
         + passed.map(m => `<article class="finding compact">${lamp('ok')}<h3>${esc(m.title)}</h3><p class="say">${esc(say(m))}</p>${gauge(m, true)}</article>`).join('') + '</div>';
+    }
+    const seenWatch = watched.filter(m => m.status === 'ok' && m.value != null);
+    if (seenWatch.length) {
+      html += `<h2 class="group-title">Watched <small>figures ${drive}, followed without a verdict</small></h2><div class="sheet">`
+        + seenWatch.map(m => `<article class="finding compact wide">${lamp('nodata')}<h3>${esc(m.title)}</h3><p class="say">${esc(say(m))}</p></article>`).join('') + '</div>';
     }
     if (waiting.length) {
       html += `<details class="fold"${this.open.waiting ? ' open' : ''} data-fold="waiting"><summary>${icon('chev')}Waiting for data <small>${waiting.length} ${plural(waiting.length, 'check')}</small></summary><div class="sheet">`

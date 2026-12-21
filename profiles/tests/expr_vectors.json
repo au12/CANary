@@ -42,6 +42,12 @@
     { "expr": "((((((((((((((((((((((((((((((((((((((((1))))))))))))))))))))))))))))))))))))))))", "vars": {}, "error": true },
     { "expr": "----------------------------------------1", "vars": {}, "error": true },
     { "expr": "if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,1)))))))))))))))", "vars": {}, "expect": 1 },
-    { "expr": "if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,1))))))))))))))))", "vars": {}, "error": true }
+    { "expr": "if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,if(1,1,1))))))))))))))))", "vars": {}, "error": true },
+    { "expr": "known(a, 0)", "vars": { "a": null }, "expect": 0 },
+    { "expr": "known(a, 0)", "vars": { "a": 7 }, "expect": 7 },
+    { "expr": "known(a, 0) + known(b, 0) + c", "vars": { "a": 2, "b": null, "c": 3 }, "expect": 5 },
+    { "expr": "known(a, b)", "vars": { "a": null, "b": null }, "expect": null },
+    { "expr": "known(a, b * 2)", "vars": { "a": null, "b": 4 }, "expect": 8 },
+    { "expr": "known(1)", "vars": {}, "error": true }
   ]
 }

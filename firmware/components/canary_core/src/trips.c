@@ -39,7 +39,7 @@ void cn_json_findings(cn_engine *e, cn_jw *w)
     cn_jw_arr(w);
     for (int i = 0; p && i < p->nmonitors; i++) {
         cn_monitor *m = &p->monitors[i];
-        if (!m->enabled || m->status == CN_SEV_NODATA) continue;
+        if (!m->enabled || m->status == CN_SEV_NODATA || m->watch) continue;
         char text[200];
         cn_monitor_text(m, text, sizeof(text));
         cn_jw_obj(w);
@@ -66,11 +66,11 @@ void cn_json_service(cn_engine *e, cn_jw *w)
     for (int i = 0; p && i < p->nsignals; i++) {
         const cn_signal *s = &p->signals[i];
         /* the last value read stands after the drive ends; the counters change slowly */
-        if (!s->service[0] || (!s->valid && !s->n) || isnan(s->value)) continue;
+        if (!s->service[0] || s->service_measures == 3 || (!s->valid && !s->n) || isnan(s->value)) continue;
         bool first = true;
         for (int j = 0; j < i; j++) {
             const cn_signal *t = &p->signals[j];
-            if ((t->valid || t->n) && !isnan(t->value) && !strcmp(t->service, s->service)) first = false;
+            if ((t->valid || t->n) && !isnan(t->value) && t->service_measures != 3 && !strcmp(t->service, s->service)) first = false;
         }
         if (!first) continue;
         cn_jw_obj(w);
@@ -78,7 +78,7 @@ void cn_json_service(cn_engine *e, cn_jw *w)
         cn_jw_kstr(w, "name", s->service_name);
         for (int j = i; j < p->nsignals; j++) {
             const cn_signal *t = &p->signals[j];
-            if ((!t->valid && !t->n) || isnan(t->value) || strcmp(t->service, s->service) != 0) continue;
+            if ((!t->valid && !t->n) || isnan(t->value) || t->service_measures == 3 || strcmp(t->service, s->service) != 0) continue;
             cn_jw_knum(w, t->service_measures == 2 ? "days" : "km", t->value, 0);
         }
         cn_jw_end_obj(w);

@@ -47,7 +47,19 @@
     "Rollovers",
     "^clutch",
     "clutch (0|1|2|#|center|adaptation|temperature|kisspoint)",
-    "event on K[12]"
+    "event on K[12]",
+    "^Fuel metering valve position$",
+    "^Boost pressure commanded$",
+    "^Oil level$",
+    "^Oil level, critical$",
+    "^Battery charge level$",
+    "^Battery internal resistance$",
+    "^Fuel pump, commanded duty$",
+    "^Total mass of gasoline and ethyl alcohol in oil$",
+    "^Misfires / 1000 revolutions, cylinder [12]$",
+    "^Misfires, cylinder [1-4]$",
+    "^Misfires total$",
+    "^Oil thermal wear$"
   ],
   "canon": {
     "trans:2131": {

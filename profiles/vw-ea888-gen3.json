@@ -316,6 +316,11 @@
      "uds": "291E",
      "ecu": "engine",
      "len": 16
+    },
+    {
+     "uds": "1148",
+     "ecu": "engine",
+     "len": 16
     }
    ]
   },
@@ -329,6 +334,11 @@
    "src": [
     {
      "uds": "291F",
+     "ecu": "engine",
+     "len": 16
+    },
+    {
+     "uds": "1149",
      "ecu": "engine",
      "len": 16
     }
@@ -568,6 +578,13 @@
    "dec": 0,
    "src": [
     {
+     "uds": "1AB8",
+     "ecu": "engine",
+     "len": 16,
+     "sign": true,
+     "div": 10
+    },
+    {
      "uds": "2025",
      "ecu": "engine",
      "len": 16,
@@ -626,10 +643,16 @@
    "id": "oil_level",
    "name": "Oil level (sensor)",
    "unit": "mm",
-   "group": "lubrication",
-   "rate": "rare",
-   "dec": 1,
+   "group": "engine",
+   "rate": "slow",
+   "dec": 0,
    "src": [
+    {
+     "uds": "11BA",
+     "ecu": "engine",
+     "len": 16,
+     "div": 250
+    },
     {
      "uds": "11BC",
      "ecu": "engine",
@@ -637,7 +660,10 @@
      "sign": true,
      "div": 250
     }
-   ]
+   ],
+   "min": 0,
+   "max": 250,
+   "moves": true
   },
   {
    "id": "baro",
@@ -810,6 +836,182 @@
    "src": [
     {
      "calc": "preign_c1 + preign_c2 + preign_c3 + preign_c4"
+    }
+   ]
+  },
+  {
+   "id": "misfire_life_c1",
+   "name": "Misfires counted since new, cylinder 1",
+   "unit": "",
+   "group": "ignition",
+   "rate": "slow",
+   "dec": 0,
+   "min": 0,
+   "max": 65000,
+   "src": [
+    {
+     "uds": "114F",
+     "ecu": "engine",
+     "len": 16
+    },
+    {
+     "uds": "2966",
+     "ecu": "engine",
+     "len": 16
+    }
+   ]
+  },
+  {
+   "id": "misfire_life_c2",
+   "name": "Misfires counted since new, cylinder 2",
+   "unit": "",
+   "group": "ignition",
+   "rate": "slow",
+   "dec": 0,
+   "min": 0,
+   "max": 65000,
+   "src": [
+    {
+     "uds": "1152",
+     "ecu": "engine",
+     "len": 16
+    },
+    {
+     "uds": "2969",
+     "ecu": "engine",
+     "len": 16
+    }
+   ]
+  },
+  {
+   "id": "misfire_life_c3",
+   "name": "Misfires counted since new, cylinder 3",
+   "unit": "",
+   "group": "ignition",
+   "rate": "slow",
+   "dec": 0,
+   "min": 0,
+   "max": 65000,
+   "src": [
+    {
+     "uds": "1150",
+     "ecu": "engine",
+     "len": 16
+    },
+    {
+     "uds": "2967",
+     "ecu": "engine",
+     "len": 16
+    }
+   ]
+  },
+  {
+   "id": "misfire_life_c4",
+   "name": "Misfires counted since new, cylinder 4",
+   "unit": "",
+   "group": "ignition",
+   "rate": "slow",
+   "dec": 0,
+   "min": 0,
+   "max": 65000,
+   "src": [
+    {
+     "uds": "1151",
+     "ecu": "engine",
+     "len": 16
+    },
+    {
+     "uds": "2968",
+     "ecu": "engine",
+     "len": 16
+    }
+   ]
+  },
+  {
+   "id": "oil_level_min",
+   "name": "Oil level, the engine's minimum",
+   "unit": "mm",
+   "group": "engine",
+   "rate": "slow",
+   "dec": 0,
+   "min": 0,
+   "max": 250,
+   "src": [
+    {
+     "uds": "11BB",
+     "ecu": "engine",
+     "len": 16,
+     "div": 250
+    }
+   ]
+  },
+  {
+   "id": "fuel_pump_duty",
+   "name": "Fuel pump drive (commanded)",
+   "unit": "%",
+   "group": "fuel",
+   "rate": "medium",
+   "dec": 0,
+   "min": 0,
+   "max": 100,
+   "src": [
+    {
+     "uds": "11A4",
+     "ecu": "engine",
+     "len": 16,
+     "mul": 0.0015258743,
+     "full": true
+    }
+   ]
+  },
+  {
+   "id": "oil_pressure",
+   "name": "Oil pressure",
+   "unit": "kPa",
+   "group": "engine",
+   "rate": "medium",
+   "dec": 0,
+   "min": 0,
+   "max": 1200,
+   "moves": true,
+   "src": [
+    {
+     "uds": "177D",
+     "ecu": "engine",
+     "len": 16,
+     "sign": true,
+     "div": 10
+    },
+    {
+     "uds": "381D",
+     "ecu": "engine",
+     "len": 16,
+     "sign": true,
+     "div": 10
+    },
+    {
+     "uds": "1503",
+     "ecu": "engine",
+     "len": 16,
+     "mul": 0.0165739
+    }
+   ]
+  },
+  {
+   "id": "fuel_in_oil",
+   "name": "Fuel in the oil (engine's estimate)",
+   "unit": "",
+   "group": "engine",
+   "rate": "slow",
+   "dec": 1,
+   "min": 0,
+   "max": 1400,
+   "src": [
+    {
+     "uds": "1713",
+     "ecu": "engine",
+     "len": 16,
+     "mul": 0.021333
     }
    ]
   }
@@ -1131,6 +1333,149 @@
     "Carbon deposits in the combustion chambers",
     "Full throttle at low engine speed in a high gear (lugging), heavily loaded or towing"
    ]
+  },
+  {
+   "id": "oil_level_low",
+   "title": "Oil level",
+   "alert": "Oil level low",
+   "category": "Lubrication",
+   "when": "speed > 50 && coolant_temp > 80 && accel_pedal < 50",
+   "needs": "steady driving above 50 km/h with a warm engine",
+   "value": "oil_level - oil_level_min",
+   "stat": "p50",
+   "min_time_s": 120,
+   "unit": "mm",
+   "dec": 0,
+   "levels": [
+    {
+     "severity": "warning",
+     "lt": 0
+    },
+    {
+     "severity": "advisory",
+     "lt": 5
+    }
+   ],
+   "summary": "The oil sits {value} from the engine's own minimum while driving.",
+   "ok": "The oil sits {value} above the engine's own minimum while driving.",
+   "detail": "The oil level sensor in the sump measures the level while the car is driven, and the engine computer works out the lowest level it accepts for the conditions. Below it, the dash asks for oil. The EA888 is known to burn some oil, more as it ages, so a level that keeps falling between oil changes is worth topping up and watching.",
+   "causes": [
+    "Oil burnt or leaked since the last oil change or top-up (check the dipstick on level ground, engine off for a few minutes)",
+    "Oil consumption from piston rings or the crankcase ventilation (PCV) valve",
+    "A leak at the oil filter housing, timing cover or oil pan"
+   ]
+  },
+  {
+   "id": "fuel_pump_effort",
+   "title": "Fuel pump effort",
+   "alert": "Fuel pump working near its limit",
+   "category": "Fuel delivery",
+   "when": "rpm > 1500 && engine_load > 50",
+   "needs": "accelerating above 1500 rpm",
+   "value": "fuel_pump_duty",
+   "stat": "p95",
+   "min_time_s": 20,
+   "unit": "%",
+   "dec": 0,
+   "levels": [
+    {
+     "severity": "advisory",
+     "gt": 90
+    }
+   ],
+   "summary": "The fuel pump was driven at {value} of its maximum under load.",
+   "ok": "The fuel pump had room to spare under load (at most {value} of its maximum).",
+   "detail": "The engine tells the in-tank pump how hard to run for the pressure it wants. A healthy pump on a stock engine has plenty in hand; one driven close to its maximum is either asked for more than it can give (a tune, a blocked filter) or getting weak. Most Tiguans have no low-side pressure sensor, so the pump's effort is the best early sign.",
+   "causes": [
+    "Ageing in-tank fuel pump",
+    "Clogged fuel filter",
+    "Low voltage at the pump (wiring, connector, fuel pump control module)",
+    "Fuel demand raised by a tune"
+   ]
+  },
+  {
+   "id": "misfires_counted_c1",
+   "title": "Misfires counted, cylinder 1",
+   "category": "Ignition",
+   "watch": true,
+   "when": "rpm > 400",
+   "value": "misfire_life_c1",
+   "stat": "delta",
+   "min_time_s": 60,
+   "unit": "",
+   "dec": 0,
+   "ok": "{value} misfires counted on cylinder 1.",
+   "detail": "The engine computer keeps a count of misfires per cylinder over the life of the engine. Watching how much each count rises shows which cylinder misfires most, long before a misfire is bad enough to light the check-engine light: a coil, plug or injector on its way out shows up as one cylinder pulling ahead."
+  },
+  {
+   "id": "misfires_counted_c2",
+   "title": "Misfires counted, cylinder 2",
+   "category": "Ignition",
+   "watch": true,
+   "when": "rpm > 400",
+   "value": "misfire_life_c2",
+   "stat": "delta",
+   "min_time_s": 60,
+   "unit": "",
+   "dec": 0,
+   "ok": "{value} misfires counted on cylinder 2.",
+   "detail": "The engine computer keeps a count of misfires per cylinder over the life of the engine. Watching how much each count rises shows which cylinder misfires most, long before a misfire is bad enough to light the check-engine light: a coil, plug or injector on its way out shows up as one cylinder pulling ahead."
+  },
+  {
+   "id": "misfires_counted_c3",
+   "title": "Misfires counted, cylinder 3",
+   "category": "Ignition",
+   "watch": true,
+   "when": "rpm > 400",
+   "value": "misfire_life_c3",
+   "stat": "delta",
+   "min_time_s": 60,
+   "unit": "",
+   "dec": 0,
+   "ok": "{value} misfires counted on cylinder 3.",
+   "detail": "The engine computer keeps a count of misfires per cylinder over the life of the engine. Watching how much each count rises shows which cylinder misfires most, long before a misfire is bad enough to light the check-engine light: a coil, plug or injector on its way out shows up as one cylinder pulling ahead."
+  },
+  {
+   "id": "misfires_counted_c4",
+   "title": "Misfires counted, cylinder 4",
+   "category": "Ignition",
+   "watch": true,
+   "when": "rpm > 400",
+   "value": "misfire_life_c4",
+   "stat": "delta",
+   "min_time_s": 60,
+   "unit": "",
+   "dec": 0,
+   "ok": "{value} misfires counted on cylinder 4.",
+   "detail": "The engine computer keeps a count of misfires per cylinder over the life of the engine. Watching how much each count rises shows which cylinder misfires most, long before a misfire is bad enough to light the check-engine light: a coil, plug or injector on its way out shows up as one cylinder pulling ahead."
+  },
+  {
+   "id": "fuel_in_oil_trend",
+   "title": "Fuel in the oil",
+   "category": "Lubrication",
+   "watch": true,
+   "when": "rpm > 400",
+   "value": "fuel_in_oil",
+   "stat": "max",
+   "min_time_s": 30,
+   "unit": "",
+   "dec": 1,
+   "ok": "The engine's estimate of fuel in the oil reached {value} this drive.",
+   "detail": "Direct injection washes a little fuel into the oil on cold starts, and the engine computer estimates how much is there. A drive that gets the oil properly hot boils it off again, and the estimate falls back to 0. A figure that stays up drive after drive means mostly short, cold drives: thinner oil, and a reason to take a longer drive now and then or change the oil sooner."
+  },
+  {
+   "id": "oil_pressure_trend",
+   "title": "Oil pressure above 3000 rpm",
+   "category": "Lubrication",
+   "watch": true,
+   "when": "rpm > 3000 && oil_temp > 80",
+   "value": "oil_pressure",
+   "stat": "p50",
+   "min_time_s": 10,
+   "unit": "kPa",
+   "dec": 0,
+   "ok": "Oil pressure sat around {value} above 3000 rpm with warm oil.",
+   "detail": "With warm oil above 3000 rpm the EA888's oil pump runs at its high pressure stage. A pressure that falls over months at the same engine speed and oil temperature points to wear or a pump problem."
   }
  ]
 }

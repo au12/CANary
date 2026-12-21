@@ -190,28 +190,27 @@
    }
   },
   "oil_pressure": {
-   "what": "Pressure in the engine's oil system. Many modern engines vary it on purpose, low when cruising to save fuel and high under load.",
+   "what": "Engine oil pressure, on engines whose computer reports it.",
    "normal": {
     "lo": 150,
-    "hi": 600,
-    "basis": "min",
-    "when": "above 2500 rpm with warm oil",
-    "note": "Low figures at idle or gentle cruising are normal on engines with a variable oil pump."
+    "hi": 550,
+    "basis": "avg",
+    "when": "above 3000 rpm with warm oil",
+    "note": "The EA888's oil pump switches between a low and a high pressure stage."
    },
    "low": {
-    "means": "Low oil pressure under load is serious: the bearings rely on it.",
+    "means": "Low oil pressure at speed starves the bearings, turbocharger and cam phasers.",
     "causes": [
      "Low oil level",
-     "Oil thinned by fuel or overdue for a change",
-     "Failing oil pump or its control valve",
-     "Worn bearings"
+     "Worn oil pump or its control valve",
+     "Wrong oil viscosity",
+     "Worn engine bearings"
     ],
     "check": [
      "Check the oil level now",
-     "Stop driving if the car itself shows an oil pressure warning",
-     "Have the pressure confirmed with a mechanical gauge"
+     "Have pressure confirmed with a mechanical gauge"
     ],
-    "urgency": "If the oil warning light is on, stop the engine."
+    "urgency": "Stop driving if the car shows an oil pressure warning."
    }
   },
   "map": {
@@ -708,7 +707,8 @@
    "what": "Torque the engine computer calculates the engine is making. Calculated, not measured."
   },
   "oil_level": {
-   "what": "Oil level from the sensor in the sump, in millimetres. It only reads correctly with the engine off for a few minutes on level ground; while driving it moves around."
+   "what": "The oil level, from the sensor in the sump, while the car is driven. It moves with acceleration, braking and corners; the oil level check takes the middle of many readings on a steady drive.",
+   "extra": "Compare it with the engine's minimum: the gap between the two is what matters, not the figure on its own."
   },
   "knock_retard_c1": {
    "ref": "knock_retard_cyl"
@@ -1069,6 +1069,83 @@
   },
   "fuel_temp": {
    "what": "Temperature of the fuel. Very hot fuel can vapour-lock a pump, which shows as stalling or a hard restart on a hot day."
+  },
+  "battery_soc": {
+   "what": "How charged the 12 V battery is, by the battery monitor on its negative terminal, which counts the charge going in and out.",
+   "normal": {
+    "lo": 60,
+    "hi": 100,
+    "basis": "min",
+    "when": "at the start of a drive",
+    "note": "Volkswagen's energy management keeps a healthy battery at about 70 to 85 %."
+   },
+   "low": {
+    "means": "Below about 60 % the car switches off start-stop, and lower still it sheds comfort features to save enough for the next start.",
+    "causes": [
+     "Short drives that do not put back what starting took",
+     "Something drawing current while parked",
+     "An ageing battery",
+     "Charging system fault"
+    ],
+    "check": [
+     "Compare after a drive of half an hour or more",
+     "Have the battery tested, and a parasitic drain test done if it keeps starting low"
+    ]
+   }
+  },
+  "battery_resistance": {
+   "what": "The battery's internal resistance, as the battery monitor measures it during engine starts. It rises slowly as a battery ages.",
+   "extra": "What matters is the trend: a battery whose resistance has climbed well above where it started struggles first on a cold morning."
+  },
+  "dash_oil_thermal_wear": {
+   "what": "The instrument cluster's count of how much the oil has aged since the oil service was last reset: kilometres, weighted up for hot, hard use.",
+   "extra": "It goes back to 0 when the oil service is reset on the dash. Glovebox watches for that and offers to log the oil change."
+  },
+  "misfire_life_c1": {
+   "ref": "misfire_life_cyl"
+  },
+  "misfire_life_c2": {
+   "ref": "misfire_life_cyl"
+  },
+  "misfire_life_c3": {
+   "ref": "misfire_life_cyl"
+  },
+  "misfire_life_c4": {
+   "ref": "misfire_life_cyl"
+  },
+  "misfire_life_cyl": {
+   "what": "How many misfires the engine computer has counted on this cylinder since new.",
+   "extra": "The count only goes up. Its rise per drive, which the Watched list shows for each cylinder, tells which cylinder misfires most, long before a misfire is bad enough to light the check engine light."
+  },
+  "oil_level_min": {
+   "what": "The lowest oil level the engine computer accepts for the conditions. Below it, the dash asks for oil."
+  },
+  "fuel_pump_duty": {
+   "what": "How hard the engine computer tells the in-tank fuel pump to run, as a share of its maximum.",
+   "normal": {
+    "lo": 20,
+    "hi": 85,
+    "basis": "max",
+    "when": "under load",
+    "note": "On a stock EA888 it stays well clear of 100 % even at full throttle."
+   },
+   "high": {
+    "means": "A pump driven close to its maximum is either asked for more than it can give, or getting weak.",
+    "causes": [
+     "Ageing in-tank fuel pump",
+     "Clogged fuel filter",
+     "Low voltage at the pump",
+     "Fuel demand raised by a tune"
+    ],
+    "check": [
+     "Note whether it happens at full throttle only",
+     "Have the pump's delivery tested and the fuel filter checked"
+    ]
+   }
+  },
+  "fuel_in_oil": {
+   "what": "The engine computer's estimate of how much fuel has washed into the oil. Direct injection adds a little on every cold start; a properly hot drive boils it off.",
+   "extra": "A figure that stays up drive after drive means mostly short, cold drives, which thin the oil: take a longer drive now and then, or change the oil sooner."
   }
  },
  "checks": {
@@ -1264,6 +1341,30 @@
     "Have pressure confirmed with a mechanical gauge"
    ],
    "urgency": "now"
+  },
+  "oil_level_low": {
+   "first": [
+    "Check the dipstick on level ground with the engine off for a few minutes, and top up to the mark",
+    "Note how much it took and when: Glovebox's notes are a good place",
+    "If it keeps falling between oil changes, ask a VW specialist about oil consumption (piston rings, PCV valve)"
+   ],
+   "urgency": "soon"
+  },
+  "battery_charge_low": {
+   "first": [
+    "Take a drive of half an hour or more and see whether the next start is higher",
+    "Have the battery tested; a battery over about five years old is often the answer",
+    "If it keeps starting low after long drives, have a parasitic drain test done"
+   ],
+   "urgency": "soon"
+  },
+  "fuel_pump_effort": {
+   "first": [
+    "Check when the fuel filter was last changed, if the car has one outside the tank",
+    "Look for codes about fuel pressure (P0087, P0191) or the fuel pump module",
+    "Have the tank pump's delivery tested"
+   ],
+   "urgency": "watch"
   },
   "trans_temp_high": {
    "first": [

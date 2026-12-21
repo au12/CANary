@@ -938,7 +938,7 @@ static void decode(cn_engine *e, int ri, const uint8_t *resp, int len, int64_t n
         if (ndone < 8) done[ndone++] = i;
         double raw;
         if (!cn_extract_bits(resp + skip, len - skip, src->bit, src->len, src->sign, src->lsb, &raw)) continue;
-        if (cn_raw_unavailable(raw, src->len, src->sign)) continue; /* the unit's "no value" marker */
+        if (!src->full && cn_raw_unavailable(raw, src->len, src->sign)) continue; /* the unit's "no value" marker */
         double v = raw * src->mul / src->div + src->add;
         /* colder than any car can be: a raw 0 read through a kelvin offset (-273 °C), not a temperature */
         if (v < -70 && !strcmp(s->unit, "\xC2\xB0" "C")) continue;

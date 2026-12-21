@@ -25,7 +25,7 @@
 
 enum {
     OP_NUM, OP_VAR, OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD, OP_NEG, OP_NOT, OP_EQ, OP_NE, OP_LT, OP_LE, OP_GT,
-    OP_GE, OP_AND, OP_OR, OP_ABS, OP_MIN, OP_MAX, OP_IF
+    OP_GE, OP_AND, OP_OR, OP_ABS, OP_MIN, OP_MAX, OP_IF, OP_KNOWN
 };
 
 typedef struct {
@@ -151,6 +151,8 @@ static void parse_primary(parser_t *p)
                 emit(p, OP_MAX, 0, 0);
             else if (!strcmp(name, "if") && argc == 3)
                 emit(p, OP_IF, 0, 0);
+            else if (!strcmp(name, "known") && argc == 2)
+                emit(p, OP_KNOWN, 0, 0);
             else
                 fail(p, "unknown function or wrong argument count", name);
             return;
@@ -317,6 +319,10 @@ double cn_expr_eval(const cn_expr *e, const double *vars)
         }
         if (sp < 2) return NAN;
         double b = st[--sp], a = st[sp - 1], r;
+        if (in->op == OP_KNOWN) { /* known(x, fallback): x when it has a value */
+            st[sp - 1] = isnan(a) ? b : a;
+            continue;
+        }
         if (isnan(a) || isnan(b)) {
             st[sp - 1] = NAN;
             continue;
