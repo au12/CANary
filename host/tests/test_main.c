@@ -1320,24 +1320,41 @@ static void test_real_car_lessons(void)
     CHECK(cn_dtc_parse_obd(m03, sizeof(m03), CN_DTC_STORED, 0x7E8, d, 8) == 1 && !strcmp(d[0].code, "P0171"));
 
     g_test = "self-test limits";
-    /* results as the Tiguan's engine computer reported them */
-    struct { uint8_t uas; double v, lo, hi; int real; bool close; } st[] = {
-        {0x24, 1, 0, 65535, 0, false},               /* misfire count, "allowed 0 to 65535": no limit at all */
-        {0x10, 20, 0, 500, 2, false},                /* oxygen sensor response time: only the upper limit counts */
-        {0x0A, 0.2916, 0, 0.3001, 2, true},          /* rear oxygen sensor lean voltage, just under its limit */
-        {0x0A, 0.8528, 0.8491, 1.2493, 3, true},     /* and its rich voltage, just over */
-        {0x2F, 262.79, 100, 655.35, 1, false},       /* catalyst: well above the minimum */
-        {0x16, 785.7, 725.1, 6513.5, 1, true},       /* heater temperature, 8 % above its only limit */
-        {0x2F, 0.71, 0, 0.75, 2, true},              /* a ratio 5 % under its maximum */
-        {0x9C, -22.72, -22.91, -17.91, 3, true},     /* cam timing at a stop, 0.19 deg inside a 5 deg window */
-        {0x9C, -23.3, -31.25, -15.25, 3, false},
-        {0x3E, 0, 0, 0.17, 2, false},                /* evaporative leak: none */
+    /* results as the Tiguan's engine computer reported them, in one list: pairs are judged together */
+    struct { uint8_t mid, uas; const char *unit; double v, lo, hi; int real; bool close; } st[] = {
+        {0xA2, 0x24, "", 1, 0, 65535, 0, false},              /* misfire count, "allowed 0 to 65535": no limit at all */
+        {0x01, 0x10, "ms", 20, 0, 500, 2, false},             /* oxygen sensor response time: only the upper limit counts */
+        {0x02, 0x0A, "V", 0.2916, 0, 0.3001, 2, true},        /* rear oxygen sensor lean voltage, just under its limit */
+        {0x02, 0x0A, "V", 0.8528, 0.8491, 1.2493, 3, true},   /* and its rich voltage, just over */
+        {0x21, 0x2F, "%", 262.79, 100, 655.35, 1, false},     /* catalyst: well above the minimum */
+        {0x41, 0x16, "°C", 785.7, 725.1, 6513.5, 1, true},    /* heater temperature, 8 % above its only limit */
+        {0x35, 0x9C, "°", -22.72, -22.91, -17.91, 3, true},   /* cam timing at a stop, 0.19 deg inside a 5 deg window */
+        {0x35, 0x9C, "°", -23.3, -31.25, -15.25, 3, false},
+        {0x3C, 0x3E, "mm²", 0, 0, 0.17, 2, false},             /* evaporative leak: none */
+        /* fuel system: one figure checked against 1.1194 above and 0.8695 below, as two results; within the
+           window they make it is well clear of both (each alone is within 10 % of its own limit's size) */
+        {0x81, 0x05, "", 1.0223, 0, 1.1194, 2, false},
+        {0x81, 0x05, "", 1.0223, 0.8695, 65535 * 0.0000305, 1, false},
+        /* oxygen sensor: the same split, on a signed scaling */
+        {0x01, 0x85, "", -0.0074, -32768 * 0.0000305, 0.07, 2, false},
+        {0x01, 0x85, "", -0.0074, -0.0701, 32767 * 0.0000305, 1, false},
+        {0x2F, 0x2F, "%", 0.71, 0, 0.75, 2, true},            /* a ratio 5 % under its maximum, nothing to pair with */
     };
-    for (size_t i = 0; i < sizeof(st) / sizeof(st[0]); i++) {
-        cn_selftest t = {.uas = st[i].uas, .value = st[i].v, .min = st[i].lo, .max = st[i].hi};
+    enum { NST = sizeof(st) / sizeof(st[0]) };
+    cn_selftest all[NST];
+    memset(all, 0, sizeof(all));
+    for (int i = 0; i < NST; i++) {
+        all[i].mid = st[i].mid;
+        all[i].uas = st[i].uas;
+        cn_strlcpy(all[i].unit, st[i].unit, sizeof(all[i].unit));
+        all[i].value = st[i].v;
+        all[i].min = st[i].lo;
+        all[i].max = st[i].hi;
+    }
+    for (int i = 0; i < NST; i++) {
         bool near;
-        int real = cn_selftest_limits(&t, &near);
-        if (real != st[i].real || near != st[i].close) printf("  self-test %zu: limits %d close %d\n", i, real, near);
+        int real = cn_selftest_limits(all, NST, i, &near);
+        if (real != st[i].real || near != st[i].close) printf("  self-test %d: limits %d close %d\n", i, real, near);
         CHECK(real == st[i].real && near == st[i].close);
     }
 

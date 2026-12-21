@@ -88,7 +88,8 @@ profile, has not changed at all during the drive; `text` says so.
 `limits` says which limits mean anything: `both`, `min`, `max` or `none`. A limit at the end of what
 the result's unit and scaling (`uas`, SAE J1979) can hold, such as a count "allowed 0 to 65535",
 limits nothing. `close` is a pass within 10 % of a real limit: of the span between two, or of the
-only one's own size.
+only one's own size. Cars often check one figure twice, once against an upper and once against a
+lower limit (the same monitor, unit and value); such a pair is judged against the window the two make.
 
 ## Changing things
 

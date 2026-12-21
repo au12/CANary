@@ -718,11 +718,12 @@ void cn_json_service(cn_engine *e, cn_jw *w);
 char *cn_sync_checkin_json(cn_engine *e); /* the check-in body; the caller frees it */
 void cn_json_frame(const cn_freeze *f, cn_jw *w);
 const char *cn_mid_name(uint8_t mid, char *buf, size_t n);
-/* Which of a self-test's limits are real (bit 0 the lower, bit 1 the upper): a limit at the end of what
- * the result's scaling can hold is no limit at all (a misfire count allowed 0 to 65535). *close is set when
- * the result passes but sits near a real limit: within 10 % of the span between two real limits, or
- * within 10 % of the only one's own size. */
-int cn_selftest_limits(const cn_selftest *t, bool *close);
+/* Which of result i's limits are real (bit 0 the lower, bit 1 the upper): a limit at the end of what the
+ * result's scaling can hold is no limit at all (a misfire count allowed 0 to 65535). *close is set when the
+ * result passes but sits near a real limit: within 10 % of the span between its two real limits, or of the
+ * only one's own size. A car often splits one window into two results, the same figure checked once
+ * against an upper and once against a lower limit; such a pair is judged against the window they make. */
+int cn_selftest_limits(const cn_selftest *all, int n, int i, bool *close);
 
 /* signals / monitors */
 void cn_signal_update(cn_engine *e, int idx, double value, int64_t now_ms);
