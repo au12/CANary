@@ -40,7 +40,17 @@ static const char *src_text(cn_engine *e, const cn_signal *s, char *buf, size_t 
     return buf;
 }
 
+/* redact: for a file someone may share (support): no network names, addresses or the VIN's serial part */
+static void status_json(cn_engine *e, cn_jw *w, bool redact);
+
 static void api_status(cn_engine *e, cn_api_resp *r)
+{
+    cn_jw w;
+    cn_jw_init(&w, &r->body);
+    status_json(e, &w, false);
+}
+
+static void status_json(cn_engine *e, cn_jw *wp, bool redact)
 {
     int64_t now = now_ms(e), wall = e->pf.wall_s(e->pf.ctx);
     char why[48];
@@ -48,8 +58,7 @@ static void api_status(cn_engine *e, cn_api_resp *r)
     uint64_t total = 0, freeb = 0;
     bool storage = e->pf.data_dir && e->pf.data_dir(e->pf.ctx) && e->pf.storage_info &&
                    e->pf.storage_info(e->pf.ctx, &total, &freeb) == 0;
-    cn_jw w;
-    cn_jw_init(&w, &r->body);
+    cn_jw w = *wp;
     lock(e);
     cn_profile *p = e->profile;
     cn_jw_obj(&w);
@@ -75,7 +84,13 @@ static void api_status(cn_engine *e, cn_api_resp *r)
     cn_jw_obj(&w);
     cn_jw_kstr(&w, "state", cn_vs_name(e->vs));
     cn_jw_kint(&w, "state_for_s", (now - e->vs_since_ms) / 1000);
-    cn_jw_kstr(&w, "vin", e->vin);
+    if (redact) {
+        char model[12];
+        snprintf(model, sizeof(model), "%.11s", e->vin);
+        cn_jw_kstr(&w, "vin_model", model);
+    } else {
+        cn_jw_kstr(&w, "vin", e->vin);
+    }
     cn_jw_key(&w, "profile");
     cn_jw_obj(&w);
     cn_jw_kstr(&w, "id", p->id);
@@ -137,11 +152,14 @@ static void api_status(cn_engine *e, cn_api_resp *r)
     cn_jw_key(&w, "net");
     cn_jw_obj(&w);
     cn_jw_kbool(&w, "connected", e->net.connected);
-    cn_jw_kstr(&w, "ssid", e->net.ssid);
-    cn_jw_kstr(&w, "ip", e->net.ip);
+    cn_jw_kbool(&w, "via_phone", e->net.connected && e->net.via_phone);
+    if (!redact) {
+        cn_jw_kstr(&w, "ssid", e->net.ssid);
+        cn_jw_kstr(&w, "ip", e->net.ip);
+    }
     cn_jw_kint(&w, "rssi", e->net.rssi);
     cn_jw_kbool(&w, "ap_active", e->net.ap_active);
-    cn_jw_kstr(&w, "ap_ssid", e->net.ap_ssid);
+    if (!redact) cn_jw_kstr(&w, "ap_ssid", e->net.ap_ssid);
     cn_jw_end_obj(&w);
 
     static const char *const modes[] = {"none", "lubelogger", "canary"};
@@ -176,14 +194,24 @@ static void api_status(cn_engine *e, cn_api_resp *r)
     cn_jw_kbool(&w, "can_sleep", can_sleep);
     cn_jw_kstr(&w, "why", why);
     cn_jw_end_obj(&w);
+    cn_jw_key(&w, "report");
+    cn_jw_obj(&w);
+    cn_jw_kbool(&w, "running", e->report && e->report->running);
+    cn_jw_kbool(&w, "ready", e->report && e->report->done && (e->report->file[0] || e->report->mem));
+    cn_jw_end_obj(&w);
+    cn_jw_kint(&w, "phones", cn_link_phone_count(e));
+    cn_jw_kbool(&w, "update_check", e->cfg.update_check);
     cn_jw_end_obj(&w);
     unlock(e);
+    *wp = w;
 }
 
 static void api_signals(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
 {
     char tmp[8];
     bool hist = cn_query_get(req->query, "hist", tmp, sizeof(tmp)) && tmp[0] == '1';
+    /* available=1: only what this car reports, which is a fraction of a big profile (the phone link is slow) */
+    bool only_available = cn_query_get(req->query, "available", tmp, sizeof(tmp)) && tmp[0] == '1';
     int64_t now = now_ms(e);
     cn_jw w;
     cn_jw_init(&w, &r->body);
@@ -199,6 +227,7 @@ static void api_signals(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
         char src[48];
         int stale = cn_rate_stale_ms[s->rate];
         bool fresh = s->valid && (stale == 0 || now - s->t_ms <= stale);
+        if (only_available && !cn_signal_available(e, i)) continue;
         cn_jw_obj(&w);
         cn_jw_kstr(&w, "id", s->id);
         cn_jw_kstr(&w, "name", s->name);
@@ -592,14 +621,16 @@ static void api_events(cn_engine *e, cn_api_resp *r)
     unlock(e);
 }
 
+static void support_requests(cn_engine *e, cn_jw *w);
+
 static void api_support(cn_engine *e, cn_api_resp *r)
 {
-    static const char *const sup[] = {"unknown", "yes", "no"};
     cn_jw w;
     cn_jw_init(&w, &r->body);
     lock(e);
     cn_profile *p = e->profile;
     cn_jw_obj(&w);
+    cn_jw_kstr(&w, "about", "Which of the vehicle profile's requests this car answered (CANary's \"What this car answers\").");
     /* enough to tell which car and which firmware this came from, without the serial part of the VIN */
     char model[12];
     snprintf(model, sizeof(model), "%.11s", e->vin);
@@ -612,6 +643,18 @@ static void api_support(cn_engine *e, cn_api_resp *r)
     cn_jw_kint(&w, "can_id_bits", e->can_ext ? 29 : 11);
     cn_jw_kint(&w, "learning", e->probe_pending);
     cn_jw_key(&w, "requests");
+    support_requests(e, &w);
+    cn_jw_end_obj(&w);
+    unlock(e);
+    snprintf(r->download_name, sizeof(r->download_name), "canary-answers-%s.json", model[0] ? model : "car");
+}
+
+/* Every request of the profile and how this car took it (engine lock held). */
+static void support_requests(cn_engine *e, cn_jw *wp)
+{
+    static const char *const sup[] = {"unknown", "yes", "no"};
+    cn_profile *p = e->profile;
+    cn_jw w = *wp;
     cn_jw_arr(&w);
     for (int i = 0; i < p->nrequests; i++) {
         cn_request *q = &p->requests[i];
@@ -626,6 +669,7 @@ static void api_support(cn_engine *e, cn_api_resp *r)
         cn_jw_kbool(&w, "in_use", q->needed && q->sup == CN_SUP_OK);
         cn_jw_kint(&w, "ok", q->ok_count);
         cn_jw_kint(&w, "errors", q->err_count);
+        if (q->frozen) cn_jw_kint(&w, "frozen_drives", q->frozen);
         cn_jw_key(&w, "signals");
         cn_jw_arr(&w);
         for (int s = 0; s < p->nsignals; s++)
@@ -635,8 +679,7 @@ static void api_support(cn_engine *e, cn_api_resp *r)
         cn_jw_end_obj(&w);
     }
     cn_jw_end_arr(&w);
-    cn_jw_end_obj(&w);
-    unlock(e);
+    *wp = w;
 }
 
 /* Send one read-only request typed by the user: a tool for building profiles for new cars. */
@@ -644,30 +687,48 @@ static void api_diag(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
 {
     cJSON *d = cJSON_Parse(req->body ? req->body : "");
     const cJSON *tx = cJSON_GetObjectItemCaseSensitive(d, "tx"), *rx = cJSON_GetObjectItemCaseSensitive(d, "rx"),
-                *data = cJSON_GetObjectItemCaseSensitive(d, "data");
+                *data = cJSON_GetObjectItemCaseSensitive(d, "data"), *unit = cJSON_GetObjectItemCaseSensitive(d, "unit");
     cn_adhoc a;
     memset(&a, 0, sizeof(a));
-    bool ok1 = false, ok2 = true;
-    if (cJSON_IsString(tx)) a.addr.tx = cn_parse_u32(tx->valuestring, 16, &ok1);
-    if (cJSON_IsString(rx) && rx->valuestring[0]) a.addr.rx = cn_parse_u32(rx->valuestring, 16, &ok2);
+    char name[48], why[120] = "";
+    const char *who = cJSON_IsString(unit) && unit->valuestring[0] ? unit->valuestring : cJSON_IsString(tx) ? tx->valuestring : "";
+    bool found = who[0] && cn_unit_lookup(e, who, cJSON_IsString(rx) ? rx->valuestring : "", &a.addr, name, sizeof(name), why, sizeof(why));
     a.req_len = cJSON_IsString(data) ? cn_parse_hex(data->valuestring, a.req, 7) : -1;
     cJSON_Delete(d);
-    if (!ok1 || !ok2 || a.req_len < 1) {
-        fail(r, 400, "need tx (hex id) and data (1-7 hex bytes)");
+    if (!who[0]) {
+        fail(r, 400, "Choose a control unit, or type its address in hex (like 7E0).");
+        return;
+    }
+    if (!found) {
+        fail(r, 400, why);
+        return;
+    }
+    if (a.req_len < 1) {
+        fail(r, 400, "Type the request as 1 to 7 bytes in hex, like 22 F1 90.");
         return;
     }
     if (!cn_diag_sid_allowed(a.req[0])) {
-        fail(r, 403, "CANary is read-only: that service could change something in the car");
+        fail(r, 403, "CANary only reads: that service could change something in the car, so it is never sent.");
         return;
     }
-    a.addr.ext = a.addr.tx > 0x7FF;
+    if (a.addr.ea && a.req_len > 6) {
+        fail(r, 400, "With extended addressing a request fits 6 bytes.");
+        return;
+    }
+    if (!a.addr.rx) {
+        if (e->pf.request) {
+            fail(r, 400, "Type the address the unit answers from too (Reply from).");
+            return;
+        }
+        a.any_rx = true;
+    }
     a.pending = true;
     lock(e);
     bool busy = e->adhoc.pending;
     if (!busy) e->adhoc = a;
     unlock(e);
     if (busy) {
-        fail(r, 409, "another request is in progress");
+        fail(r, 409, "Another request is on its way. Try again in a moment.");
         return;
     }
     for (int i = 0; i < 300; i++) { /* the vehicle task picks it up */
@@ -686,7 +747,7 @@ static void api_diag(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
         e->adhoc.pending = false;
         unlock(e);
         cn_jw_kbool(&w, "ok", false);
-        cn_jw_kstr(&w, "error", "the vehicle task did not respond");
+        cn_jw_kstr(&w, "error", "CANary was busy with the car and did not get to it. Try again.");
     } else if (a.result > 0) {
         cn_buf hex;
         cn_buf_init(&hex);
@@ -694,16 +755,32 @@ static void api_diag(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
         char id[12];
         snprintf(id, sizeof(id), "%X", (unsigned)a.resp_id);
         cn_jw_kbool(&w, "ok", true);
+        cn_jw_kstr(&w, "unit", name);
         cn_jw_kstr(&w, "from", id);
         cn_jw_kstr(&w, "data", hex.p ? hex.p : "");
         cn_jw_kint(&w, "ms", a.elapsed_ms);
         cn_buf_free(&hex);
     } else {
-        char msg[48];
-        if (CN_IS_NRC(a.result))
-            snprintf(msg, sizeof(msg), "refused by the control unit (NRC 0x%02X)", CN_NRC_OF(a.result));
-        else
-            snprintf(msg, sizeof(msg), "%s", a.result == CN_ERR_TIMEOUT ? "no answer" : a.result == CN_ERR_BUS ? "CAN bus error" : "bad reply");
+        char msg[200];
+        if (CN_IS_NRC(a.result)) {
+            int nrc = CN_NRC_OF(a.result);
+            const char *say = nrc == 0x31 ? "it does not have that identifier (request out of range)"
+                              : nrc == 0x11 ? "it does not offer that service"
+                              : nrc == 0x12 ? "it does not offer that sub-function"
+                              : nrc == 0x13 ? "the request has the wrong length or format"
+                              : nrc == 0x22 ? "not now: conditions are not right (try with the engine off, or running)"
+                              : nrc == 0x33 ? "it is locked behind security access, which CANary never asks for"
+                              : nrc == 0x7F ? "not in the default diagnostic session, which is the only one CANary uses"
+                              : nrc == 0x14 ? "the answer would be too long"
+                                            : "it refused";
+            snprintf(msg, sizeof(msg), "%s refused: %s (code %02X).", name, say, nrc);
+        } else if (a.result == CN_ERR_TIMEOUT) {
+            snprintf(msg, sizeof(msg), "%s did not answer. Is the ignition on, and is that the right address?", name);
+        } else if (a.result == CN_ERR_BUS) {
+            snprintf(msg, sizeof(msg), "The car's network did not take the request (CAN bus error). Is the ignition on?");
+        } else {
+            snprintf(msg, sizeof(msg), "%s answered with something that is not a reply to this request.", name);
+        }
         cn_jw_kbool(&w, "ok", false);
         cn_jw_kstr(&w, "error", msg);
         cn_jw_kint(&w, "ms", a.elapsed_ms);
@@ -723,7 +800,9 @@ static void api_discover_get(cn_engine *e, cn_api_resp *r)
     cn_jw_kbool(&w, "done", d->done);
     if (d->running || d->done) {
         char hex[8];
-        cn_jw_kstr(&w, "ecu", e->profile && d->ecu < e->profile->necus ? e->profile->ecus[d->ecu].id : "");
+        cn_jw_kstr(&w, "unit", d->unit);
+        cn_jw_kint(&w, "refused", d->refused);
+        cn_jw_kint(&w, "no_answer", d->timeouts);
         snprintf(hex, sizeof(hex), "%04X", d->from);
         cn_jw_kstr(&w, "from", hex);
         snprintf(hex, sizeof(hex), "%04X", d->to);
@@ -755,18 +834,328 @@ static void api_discover_get(cn_engine *e, cn_api_resp *r)
 static void api_discover_post(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
 {
     cJSON *d = cJSON_Parse(req->body ? req->body : "");
-    const cJSON *ecu = cJSON_GetObjectItemCaseSensitive(d, "ecu"), *from = cJSON_GetObjectItemCaseSensitive(d, "from"),
+    const cJSON *unit = cJSON_GetObjectItemCaseSensitive(d, "unit"), *ecu = cJSON_GetObjectItemCaseSensitive(d, "ecu"),
+                *rx = cJSON_GetObjectItemCaseSensitive(d, "rx"), *from = cJSON_GetObjectItemCaseSensitive(d, "from"),
                 *to = cJSON_GetObjectItemCaseSensitive(d, "to");
+    const char *who = cJSON_IsString(unit) ? unit->valuestring : cJSON_IsString(ecu) ? ecu->valuestring : "";
     bool ok1 = cJSON_IsString(from), ok2 = cJSON_IsString(to);
     uint32_t f = ok1 ? cn_parse_u32(from->valuestring, 16, &ok1) : 0, t = ok2 ? cn_parse_u32(to->valuestring, 16, &ok2) : 0;
-    if (!cJSON_IsString(ecu) || !ok1 || !ok2 || f > 0xFFFF || t > 0xFFFF) {
-        fail(r, 400, "send ecu, from and to (hex)");
+    cn_addr a;
+    char name[48], why[120] = "";
+    if (!who[0]) {
+        fail(r, 400, "Choose a control unit, or type its address in hex (like 7E0).");
+    } else if (!ok1 || !ok2 || f > 0xFFFF || t > 0xFFFF) {
+        fail(r, 400, "Type the range as two identifiers in hex, like 1000 and 1FFF.");
+    } else if (!cn_unit_lookup(e, who, cJSON_IsString(rx) ? rx->valuestring : "", &a, name, sizeof(name), why, sizeof(why))) {
+        fail(r, 400, why);
     } else {
-        const char *why = cn_discover_start(e, ecu->valuestring, (uint16_t)f, (uint16_t)t);
-        if (why) fail(r, 409, why);
+        const char *no = cn_discover_start(e, &a, name, (uint16_t)f, (uint16_t)t);
+        if (no) fail(r, 409, no);
         else ok_only(r);
     }
     cJSON_Delete(d);
+}
+
+/* The control units the pages offer: the profile's, and any the vehicle report found. */
+static void api_units(cn_engine *e, cn_api_resp *r)
+{
+    cn_jw w;
+    cn_jw_init(&w, &r->body);
+    lock(e);
+    const cn_profile *p = e->profile;
+    cn_jw_obj(&w);
+    cn_jw_key(&w, "units");
+    cn_jw_arr(&w);
+    char at[16];
+    for (int i = 1; p && i < p->necus; i++) {
+        const cn_ecu *c = &p->ecus[i];
+        if (!c->tx) continue;
+        cn_jw_obj(&w);
+        cn_jw_kstr(&w, "id", c->id);
+        cn_jw_kstr(&w, "name", c->name);
+        if (c->ea) snprintf(at, sizeof(at), "%X/%02X", (unsigned)c->tx, c->ta);
+        else snprintf(at, sizeof(at), "%X", (unsigned)c->tx);
+        cn_jw_kstr(&w, "address", at);
+        snprintf(at, sizeof(at), "%X", (unsigned)c->rx);
+        cn_jw_kstr(&w, "reply", at);
+        cn_jw_kstr(&w, "from", "profile");
+        cn_jw_end_obj(&w);
+    }
+    for (int i = 0; e->report && i < e->report->nunits; i++) {
+        const cn_rpt_unit *u = &e->report->units[i];
+        if (u->pecu > 0 || u->ea) continue; /* already listed, or not reachable by address alone */
+        snprintf(at, sizeof(at), "%X", (unsigned)u->tx);
+        cn_jw_obj(&w);
+        cn_jw_kstr(&w, "id", at);
+        char nm[40];
+        if (u->tx == 0x7E0) cn_strlcpy(nm, "Engine", sizeof(nm));
+        else if (u->tx == 0x7E1) cn_strlcpy(nm, "Transmission", sizeof(nm));
+        else snprintf(nm, sizeof(nm), "Unit %X", (unsigned)u->tx);
+        cn_jw_kstr(&w, "name", nm);
+        cn_jw_kstr(&w, "address", at);
+        snprintf(at, sizeof(at), "%X", (unsigned)u->rx);
+        cn_jw_kstr(&w, "reply", at);
+        cn_jw_kstr(&w, "from", "report");
+        cn_jw_end_obj(&w);
+    }
+    cn_jw_end_arr(&w);
+    cn_jw_kbool(&w, "raw_can", !e->pf.request);
+    cn_jw_end_obj(&w);
+    unlock(e);
+}
+
+/* ───────────── files for a problem report ───────────── */
+
+static void today(cn_engine *e, char out[12])
+{
+    char iso[24];
+    int64_t wall = e->pf.wall_s(e->pf.ctx);
+    if (wall <= 0) {
+        cn_strlcpy(out, "undated", 12);
+        return;
+    }
+    cn_iso8601(wall, iso);
+    snprintf(out, 12, "%.4s%.2s%.2s", iso, iso + 5, iso + 8);
+}
+
+/* The settings, as a support file shows them: whether things are set, never what they are. */
+static void settings_json(cn_engine *e, cn_jw *wp)
+{
+    const cn_config *c = &e->cfg;
+    cn_jw w = *wp;
+    cn_jw_obj(&w);
+    cn_jw_kint(&w, "wifi_networks", c->nwifi);
+    cn_jw_kint(&w, "own_network", c->ap_mode);
+    cn_jw_kbool(&w, "own_network_password_changed", strcmp(c->ap_pass, "canary-setup") != 0);
+    cn_jw_kbool(&w, "glovebox_set", c->gb_url[0] != 0);
+    cn_jw_kbool(&w, "glovebox_https", !strncmp(c->gb_url, "https://", 8));
+    cn_jw_kbool(&w, "glovebox_key_set", c->gb_api_key[0] != 0);
+    cn_jw_kbool(&w, "vehicle_number_set", c->gb_vehicle_id > 0);
+    cn_jw_kbool(&w, "upload_drives", c->gb_upload_logs);
+    cn_jw_kstr(&w, "odometer_unit", c->odo_unit);
+    cn_jw_knum(&w, "odometer_offset", c->odo_offset, 1);
+    cn_jw_kstr(&w, "profile", c->profile);
+    cn_jw_kbool(&w, "tuned", c->tuned);
+    cn_jw_kbool(&w, "units_imperial", c->units_imperial);
+    cn_jw_kbool(&w, "send_odometer", c->send_odometer);
+    cn_jw_kbool(&w, "sleep", c->sleep_enabled);
+    cn_jw_knum(&w, "wake_voltage", c->wake_voltage, 1);
+    cn_jw_kint(&w, "sleep_delay_s", c->sleep_delay_s);
+    cn_jw_kbool(&w, "record_drives", c->log_enabled);
+    cn_jw_kint(&w, "retention_days", c->retention_days);
+    cn_jw_kint(&w, "tz_offset_min", c->tz_offset_min);
+    cn_jw_kbool(&w, "update_check", c->update_check);
+    cn_jw_kbool(&w, "page_password_set", c->ui_password[0] != 0);
+    cn_jw_end_obj(&w);
+    *wp = w;
+}
+
+/* What the platform says about itself (memory, storage, reset reason), when it serves /api/system. */
+static void system_json(cn_engine *e, cn_jw *w)
+{
+    cn_api_req sreq = {.method = "GET", .path = "/api/system"};
+    cn_api_resp sr;
+    memset(&sr, 0, sizeof(sr));
+    sr.status = 200;
+    if (e->pf.api && e->pf.api(e->pf.ctx, &sreq, &sr) && sr.status == 200 && sr.body.p && sr.body.p[0] == '{') cn_jw_raw(w, sr.body.p);
+    else cn_jw_null(w);
+    cn_buf_free(&sr.body);
+}
+
+static void debug_json(cn_engine *e, cn_jw *w)
+{
+    char when[24] = "";
+    int64_t wall = e->pf.wall_s(e->pf.ctx);
+    if (wall > 0) cn_iso8601(wall, when);
+    cn_jw_obj(w);
+    cn_jw_kstr(w, "kind", "canary-debug");
+    cn_jw_kstr(w, "about", "Settings (whether each is set, not what), firmware, hardware and how this car is read. No passwords, "
+                           "keys, network names, addresses or the VIN's serial part.");
+    cn_jw_kstr(w, "made", when);
+    cn_jw_kstr(w, "firmware", CN_FW_VERSION);
+    cn_jw_kstr(w, "board", e->board);
+    cn_jw_kint(w, "boots", e->boot_count);
+    cn_jw_key(w, "system");
+    system_json(e, w);
+    cn_jw_key(w, "status");
+    status_json(e, w, true);
+    lock(e);
+    cn_jw_key(w, "settings");
+    settings_json(e, w);
+    cn_jw_key(w, "car");
+    cn_jw_obj(w);
+    char model[12], hex[12];
+    snprintf(model, sizeof(model), "%.11s", e->vin);
+    cn_jw_kstr(w, "vin_model", model);
+    cn_jw_kstr(w, "profile", e->profile->id);
+    cn_jw_kstr(w, "profile_hash", e->profile->hash);
+    cn_jw_kint(w, "can_bitrate", e->can_bitrate);
+    cn_jw_kint(w, "can_id_bits", e->can_ext ? 29 : 11);
+    snprintf(hex, sizeof(hex), "%X", (unsigned)e->obd_rx);
+    cn_jw_kstr(w, "standard_readings_from", hex);
+    cn_jw_key(w, "standard_units");
+    cn_jw_arr(w);
+    for (int i = 0; i < e->obd_nseen; i++) {
+        snprintf(hex, sizeof(hex), "%X", (unsigned)e->obd_seen[i]);
+        cn_jw_str(w, hex);
+    }
+    cn_jw_end_arr(w);
+    cn_jw_key(w, "pid_support");
+    cn_jw_arr(w);
+    for (int i = 0; i < 7; i++) {
+        snprintf(hex, sizeof(hex), "%08X", (unsigned)e->pid_support[i]);
+        cn_jw_str(w, hex);
+    }
+    cn_jw_end_arr(w);
+    cn_jw_end_obj(w);
+    cn_jw_key(w, "requests");
+    support_requests(e, w);
+    cn_buf ev_text;
+    cn_buf_init(&ev_text);
+    for (int k = 0; k < e->ev_count; k++) {
+        const cn_event *ev = &e->events[(e->ev_head - 1 - k + CN_EVENTS * 2) % CN_EVENTS];
+        char ts[24] = "-";
+        if (ev->t_wall > 0) cn_iso8601(ev->t_wall, ts);
+        cn_buf_printf(&ev_text, "%s +%llds %c %s\n", ts, (long long)(ev->t_mono / 1000), ev->level, ev->text);
+    }
+    unlock(e);
+    cn_redact_text(e, &ev_text);
+    cn_jw_key(w, "events");
+    cn_jw_arr(w);
+    for (char *line = ev_text.p; line && *line;) {
+        char *nl = strchr(line, '\n');
+        if (nl) *nl = 0;
+        cn_jw_str(w, line);
+        line = nl ? nl + 1 : NULL;
+    }
+    cn_jw_end_arr(w);
+    cn_buf_free(&ev_text);
+    cn_jw_end_obj(w);
+}
+
+static void snapshot_json(cn_engine *e, cn_jw *w)
+{
+    char when[24] = "";
+    int64_t wall = e->pf.wall_s(e->pf.ctx);
+    if (wall > 0) cn_iso8601(wall, when);
+    cn_api_resp tmp;
+    cn_jw_obj(w);
+    cn_jw_kstr(w, "kind", "canary-snapshot");
+    cn_jw_kstr(w, "about", "Every reading, check and code at this moment (best taken with the engine running), with the car's "
+                           "self-tests, battery and service counters. Values are metric.");
+    cn_jw_kstr(w, "made", when);
+    cn_jw_kstr(w, "firmware", CN_FW_VERSION);
+    cn_jw_key(w, "status");
+    status_json(e, w, true);
+    static void (*const parts[])(cn_engine *, cn_api_resp *) = {api_findings, api_dtcs};
+    static const char *const names[] = {"findings", "codes"};
+    for (int i = 0; i < 2; i++) {
+        memset(&tmp, 0, sizeof(tmp));
+        parts[i](e, &tmp);
+        cn_jw_key(w, names[i]);
+        if (tmp.body.p) cn_jw_raw(w, tmp.body.p);
+        else cn_jw_null(w);
+        cn_buf_free(&tmp.body);
+    }
+    memset(&tmp, 0, sizeof(tmp));
+    cn_api_req sreq = {.method = "GET", .path = "/api/signals", .query = "available=1"};
+    api_signals(e, &sreq, &tmp);
+    cn_jw_key(w, "readings");
+    if (tmp.body.p) cn_jw_raw(w, tmp.body.p);
+    else cn_jw_null(w);
+    cn_buf_free(&tmp.body);
+    lock(e);
+    cn_jw_key(w, "self_tests");
+    cn_json_selftests(e, w);
+    cn_jw_key(w, "battery");
+    cn_jw_obj(w);
+    cn_jw_knum(w, "rest_v", e->bat_rest_v, 2);
+    cn_jw_knum(w, "crank_v", e->bat_crank_v, 2);
+    cn_jw_knum(w, "off_h", e->bat_off_h, 1);
+    cn_jw_end_obj(w);
+    cn_jw_key(w, "service");
+    cn_json_service(e, w);
+    unlock(e);
+    cn_jw_end_obj(w);
+}
+
+static void api_support_file(cn_engine *e, const char *what, cn_api_resp *r)
+{
+    char day[12];
+    today(e, day);
+    cn_jw w;
+    cn_jw_init(&w, &r->body);
+    if (!strcmp(what, "debug")) {
+        debug_json(e, &w);
+        snprintf(r->download_name, sizeof(r->download_name), "canary-debug-%s.json", day);
+    } else if (!strcmp(what, "snapshot")) {
+        snapshot_json(e, &w);
+        snprintf(r->download_name, sizeof(r->download_name), "canary-snapshot-%s.json", day);
+    } else if (!strcmp(what, "log")) {
+        cn_support_log(e, &r->body);
+        r->content_type = "text/plain; charset=utf-8";
+        snprintf(r->download_name, sizeof(r->download_name), "canary-log-%s.txt", day);
+    } else {
+        /* everything above in one file, the log as lines: the one thing to attach to a problem report */
+        cn_jw_obj(&w);
+        cn_jw_kstr(&w, "kind", "canary-support");
+        cn_jw_kstr(&w, "firmware", CN_FW_VERSION);
+        cn_jw_key(&w, "debug");
+        debug_json(e, &w);
+        cn_jw_key(&w, "snapshot");
+        snapshot_json(e, &w);
+        cn_buf log;
+        cn_buf_init(&log);
+        cn_support_log(e, &log);
+        cn_jw_key(&w, "log");
+        cn_jw_arr(&w);
+        /* the newest 3,000 lines are plenty; the log on its own has all of them */
+        int lines = 0;
+        for (size_t i = 0; i < log.len; i++)
+            if (log.p[i] == '\n') lines++;
+        int skip = lines > 3000 ? lines - 3000 : 0;
+        char *line = log.p;
+        while (line && *line) {
+            char *nl = strchr(line, '\n');
+            if (nl) *nl = 0;
+            if (skip > 0) skip--;
+            else if (*line) cn_jw_str(&w, line);
+            line = nl ? nl + 1 : NULL;
+        }
+        cn_jw_end_arr(&w);
+        cn_buf_free(&log);
+        cn_jw_end_obj(&w);
+        snprintf(r->download_name, sizeof(r->download_name), "canary-support-%s.json", day);
+    }
+}
+
+static void api_report_file(cn_engine *e, cn_api_resp *r)
+{
+    lock(e);
+    cn_report *rp = e->report;
+    if (!rp || !rp->done || (!rp->file[0] && !rp->mem)) {
+        unlock(e);
+        fail(r, 404, "There is no vehicle report yet. Run the test first.");
+        return;
+    }
+    cn_strlcpy(r->download_name, rp->name, sizeof(r->download_name));
+    if (rp->file[0]) cn_strlcpy(r->send_file, rp->file, sizeof(r->send_file));
+    else cn_buf_put(&r->body, rp->mem, rp->size);
+    unlock(e);
+}
+
+static void api_report_start(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
+{
+    cJSON *d = cJSON_Parse(req->body ? req->body : "");
+    const cJSON *plan = cJSON_GetObjectItemCaseSensitive(d, "plan");
+    static const char *const names[] = {"quick", "standard", "thorough", "everything"};
+    int which = CN_RPT_STANDARD;
+    for (int i = 0; i < 4 && cJSON_IsString(plan); i++)
+        if (!strcmp(plan->valuestring, names[i])) which = i;
+    cJSON_Delete(d);
+    const char *why = cn_report_start(e, which);
+    if (why) fail(r, 409, why);
+    else ok_only(r);
 }
 
 static void api_time(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
@@ -789,15 +1178,10 @@ static void api_time(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
     ok_only(r);
 }
 
-bool cn_api_handle(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
+static bool route(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
 {
-    const char *p = req->path;
-    if (strncmp(p, "/api/", 5) != 0) return false;
-    p += 5;
+    const char *p = req->path + 5;
     bool get = !strcmp(req->method, "GET"), post = !strcmp(req->method, "POST");
-    r->status = 200;
-    r->content_type = "application/json";
-    e->last_ui_ms = now_ms(e);
 
     if (get && !strcmp(p, "status")) {
         api_status(e, r);
@@ -824,12 +1208,13 @@ bool cn_api_handle(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
             bool raw = rest && !strcmp(rest, "/log");
             char *path = cn_trip_path(e, id, raw ? "cnl" : "json");
             if (!path || (rest && !raw)) {
-                fail(r, 404, "not found");
+                fail(r, 404, "That drive is not on the device.");
             } else {
                 cn_strlcpy(r->send_file, path, sizeof(r->send_file));
+                r->redact_vin = true; /* a recording names the car in its header; a shared copy keeps only the model part */
                 if (raw) {
                     r->content_type = "text/plain";
-                    snprintf(r->download_name, sizeof(r->download_name), "%s.cnl", id);
+                    snprintf(r->download_name, sizeof(r->download_name), "canary-drive-%s.cnl", id);
                     lock(e);
                     if (e->trip.active && e->trip.f && !strcmp(e->trip.id, id)) fflush(e->trip.f);
                     unlock(e);
@@ -845,20 +1230,31 @@ bool cn_api_handle(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
         /* the vehicle profile in use, with inheritance resolved: what Glovebox receives, and a help when writing one */
         lock(e);
         cn_buf_puts(&r->body, e->profile->resolved_json ? e->profile->resolved_json : "{}");
+        snprintf(r->download_name, sizeof(r->download_name), "canary-profile-%s.json", e->profile->id);
         unlock(e);
+    } else if (get && !strcmp(p, "units")) {
+        api_units(e, r);
+    } else if (get && (!strcmp(p, "support/debug") || !strcmp(p, "support/snapshot") || !strcmp(p, "support/log") ||
+                       !strcmp(p, "support/bundle"))) {
+        api_support_file(e, p + 8, r);
+    } else if (get && !strcmp(p, "report")) {
+        cn_jw w;
+        cn_jw_init(&w, &r->body);
+        cn_json_report_status(e, &w);
+    } else if (get && !strcmp(p, "report/file")) {
+        api_report_file(e, r);
+    } else if (post && !strcmp(p, "report/start")) {
+        api_report_start(e, req, r);
+    } else if (post && !strcmp(p, "report/stop")) {
+        cn_report_stop(e, "Stopped from the page.");
+        ok_only(r);
     } else if (get && !strcmp(p, "events")) {
         api_events(e, r);
     } else if (get && !strcmp(p, "support")) {
         api_support(e, r);
     } else if (get && !strcmp(p, "devicelog")) {
-        const char *dir = e->pf.data_dir ? e->pf.data_dir(e->pf.ctx) : NULL;
-        if (!dir) {
-            fail(r, 404, "no SD card");
-        } else {
-            snprintf(r->send_file, sizeof(r->send_file), "%s/device.log", dir);
-            r->content_type = "text/plain";
-            cn_strlcpy(r->download_name, "canary-device.log", sizeof(r->download_name));
-        }
+        /* the whole log, as a person shares it: without the VIN's serial part, network names or the server */
+        api_support_file(e, "log", r);
     } else if (post && !strcmp(p, "sync")) {
         lock(e);
         e->sync.force = true;
@@ -959,6 +1355,154 @@ bool cn_api_handle(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
     } else {
         return false; /* let the platform try (Wi-Fi scan, firmware update) before answering 404 */
     }
-    if (r->body.oom) fail(r, 500, "out of memory");
     return true;
+}
+
+/* ───────────── answers in parts ───────────── */
+
+typedef struct {
+    long offset, length;
+    char key[200];
+} part_t;
+
+/* "offset" and "length" on a GET: which part of the answer is wanted. The key names the answer without them. */
+static bool part_parse(const cn_api_req *req, part_t *pt)
+{
+    char v[24];
+    bool asked = false;
+    memset(pt, 0, sizeof(*pt));
+    if (strcmp(req->method, "GET") != 0 || !req->query) return false;
+    if (cn_query_get(req->query, "offset", v, sizeof(v))) {
+        pt->offset = atol(v);
+        asked = true;
+    }
+    if (cn_query_get(req->query, "length", v, sizeof(v))) {
+        pt->length = atol(v);
+        asked = true;
+    }
+    if (!asked) return false;
+    if (pt->offset < 0) pt->offset = 0;
+    if (pt->length <= 0 || pt->length > CN_API_PART) pt->length = CN_API_PART;
+    size_t o = (size_t)snprintf(pt->key, sizeof(pt->key), "%s?", req->path);
+    const char *q = req->query;
+    while (*q && o < sizeof(pt->key) - 1) {
+        const char *amp = strchr(q, '&');
+        size_t seg = amp ? (size_t)(amp - q) : strlen(q);
+        if (strncmp(q, "offset=", 7) != 0 && strncmp(q, "length=", 7) != 0 && seg + 1 < sizeof(pt->key) - o) {
+            memcpy(pt->key + o, q, seg);
+            o += seg;
+            pt->key[o++] = '&';
+            pt->key[o] = 0;
+        }
+        if (!amp) break;
+        q = amp + 1;
+    }
+    return true;
+}
+
+static void part_of(cn_api_resp *r, const char *body, size_t len, const part_t *pt)
+{
+    size_t from = (size_t)pt->offset < len ? (size_t)pt->offset : len;
+    size_t n = len - from < (size_t)pt->length ? len - from : (size_t)pt->length;
+    cn_buf_put(&r->body, body + from, n);
+    r->total = (long)len;
+}
+
+/* A later part of an answer made a moment ago comes from the copy kept then. */
+static bool part_from_copy(cn_engine *e, const part_t *pt, cn_api_resp *r)
+{
+    bool hit = false;
+    lock(e);
+    if (e->part_body && !strcmp(e->part_key, pt->key) && now_ms(e) - e->part_ms < 120000) {
+        r->status = 200;
+        r->content_type = "application/octet-stream";
+        part_of(r, e->part_body, e->part_len, pt);
+        hit = true;
+    }
+    unlock(e);
+    return hit;
+}
+
+static void part_apply(cn_engine *e, const part_t *pt, cn_api_resp *r)
+{
+    if (r->send_file[0]) {
+        long size = cn_file_size(r->send_file);
+        r->file_offset = pt->offset;
+        r->file_length = size >= 0 && pt->offset >= size ? -1 : pt->length; /* -1: past the end, nothing */
+        r->total = size;
+        return;
+    }
+    size_t len = r->body.len;
+    char *whole = cn_buf_take(&r->body);
+    cn_buf_init(&r->body);
+    part_of(r, whole ? whole : "", len, pt);
+    lock(e);
+    free(e->part_body);
+    e->part_body = whole; /* kept for the parts that follow */
+    e->part_len = len;
+    cn_strlcpy(e->part_key, pt->key, sizeof(e->part_key));
+    e->part_ms = now_ms(e);
+    unlock(e);
+}
+
+bool cn_api_handle(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
+{
+    if (strncmp(req->path, "/api/", 5) != 0) return false;
+    part_t pt;
+    bool part = part_parse(req, &pt);
+    e->last_ui_ms = now_ms(e);
+    if (part && pt.offset > 0 && part_from_copy(e, &pt, r)) return true;
+    r->status = 200;
+    r->content_type = "application/json";
+    if (!route(e, req, r)) {
+        /* the platform's own routes: system details, Wi-Fi scan, firmware updates */
+        r->status = 200;
+        r->content_type = "application/json";
+        if (!e->pf.api || !e->pf.api(e->pf.ctx, req, r)) return false;
+    }
+    if (r->body.oom) {
+        cn_buf_free(&r->body);
+        fail(r, 500, "CANary ran out of memory making that answer.");
+    }
+    if (part && r->status == 200) part_apply(e, &pt, r);
+    return true;
+}
+
+long cn_file_size(const char *path)
+{
+    FILE *f = path ? fopen(path, "rb") : NULL;
+    if (!f) return -1;
+    long n = -1;
+    if (fseek(f, 0, SEEK_END) == 0) n = ftell(f);
+    fclose(f);
+    return n;
+}
+
+static bool vin_char(char c) { return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z' && c != 'I' && c != 'O' && c != 'Q'); }
+
+void cn_redact_vin(char *buf, size_t n, const char *vin)
+{
+    if (!buf) return;
+    /* this car's VIN wherever it appears, and anything else shaped like one (17 VIN characters in a row) */
+    size_t run = 0;
+    for (size_t i = 0; i < n; i++) {
+        run = vin_char(buf[i]) ? run + 1 : 0;
+        if (run == 17 && (i + 1 == n || !vin_char(buf[i + 1]))) memset(buf + i - 5, '*', 6);
+    }
+    size_t vl = vin ? strlen(vin) : 0;
+    if (vl != 17) return;
+    for (size_t i = 0; i + 17 <= n; i++)
+        if (!memcmp(buf + i, vin, 11) && !memcmp(buf + i + 11, vin + 11, 6)) memset(buf + i + 11, '*', 6);
+}
+
+char *cn_file_window(FILE *f, long off, size_t len, char *buf, size_t *got, const char *vin)
+{
+    *got = 0;
+    long from = off > CN_REDACT_MARGIN ? off - CN_REDACT_MARGIN : 0;
+    size_t lead = (size_t)(off - from);
+    if (!f || fseek(f, from, SEEK_SET) != 0) return buf + lead;
+    size_t n = fread(buf, 1, lead + len + CN_REDACT_MARGIN, f);
+    cn_redact_vin(buf, n, vin);
+    if (n > lead) *got = n - lead > len ? len : n - lead;
+    return buf + lead;
 }

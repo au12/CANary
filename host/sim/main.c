@@ -1,7 +1,8 @@
 /* Desktop simulator: the real CANary core, the real web UI and a modelled car.
  *
  *   canary-sim [--port 8088] [--speed 1] [--scenario healthy|worn|generic|bmw]
- *              [--state DIR] [--profiles DIR] [--web DIR] [--minutes 12]
+ *              [--state DIR] [--profiles DIR] [--web DIR] [--minutes 12] [--koeo 1]
+ *   --koeo 1 leaves the ignition on with the engine off (for trying "Test this car for a profile").
  *              [--wifi home|always|never] [--fast-forward SECONDS]
  *              [--days N] [--tz MINUTES] [--wear PERCENT_PER_DAY]
  *              [--glovebox URL --vehicle N [--key KEY]]
@@ -68,7 +69,7 @@ int main(int argc, char **argv)
 {
     signal(SIGPIPE, SIG_IGN); /* a server that hangs up mid-upload must not end the simulator */
     const char *state = "/tmp/canary-sim", *profiles = "profiles", *web = "firmware/web", *scenario = "worn";
-    int port = 8088, minutes = 12, tz_min = 0, vehicle = 0;
+    int port = 8088, minutes = 12, tz_min = 0, vehicle = 0, koeo = 0;
     const char *glovebox = NULL, *key = NULL;
     double speed = 1, ff = 0, days = 0, wear = 0;
     for (int i = 1; i + 1 < argc; i += 2) {
@@ -88,6 +89,7 @@ int main(int argc, char **argv)
         else if (!strcmp(k, "--glovebox")) glovebox = v;
         else if (!strcmp(k, "--vehicle")) vehicle = atoi(v);
         else if (!strcmp(k, "--key")) key = v;
+        else if (!strcmp(k, "--koeo")) koeo = atoi(v);
     }
     if (days > 0) ff = days * 86400;
     simcar_cfg cfg;
@@ -120,7 +122,10 @@ int main(int argc, char **argv)
     cn_mkdirs(state);
     simcar *car = simcar_create(&cfg);
     int64_t start_wall = (int64_t)time(NULL) - (int64_t)ff;
-    if (days > 0)
+    if (koeo) {
+        static const simcar_seg parked_on[] = {{5, -1, 0, false}, {7 * 86400, 0, 0, true}};
+        simcar_script(car, parked_on, 2, false);
+    } else if (days > 0)
         simcar_script_daily(car, (double)(start_wall + tz_min * 60));
     else
         simcar_script_commute(car, minutes, true);
@@ -131,6 +136,7 @@ int main(int argc, char **argv)
     }
     g_e = cn_engine_create(&g_h->pf, host_profile_loader, (void *)profiles, "canary-51m0a7", "simulator");
     if (!g_e) return 1;
+    g_h->engine = g_e;
     if (tz_min) g_e->cfg.tz_offset_min = tz_min;
     if (glovebox) {
         cn_strlcpy(g_e->cfg.gb_url, glovebox, sizeof(g_e->cfg.gb_url));

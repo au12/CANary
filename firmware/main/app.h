@@ -66,6 +66,13 @@ char *net_scan_json(void);
 /* web.c */
 void web_start(void);
 void web_stop(void);
+/* cn_platform.api: system details, Wi-Fi scan, the access point, firmware updates */
+bool fw_api(void *ctx, const cn_api_req *req, cn_api_resp *resp);
+
+/* update.c: firmware from GitHub, or in pieces from the phone app */
+void update_init(void);
+void update_tick(void); /* about once a second, from the network task */
+bool update_api(const cn_api_req *req, cn_api_resp *resp);
 
 /* generated web assets */
 typedef struct {

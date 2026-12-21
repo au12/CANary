@@ -29,7 +29,16 @@ typedef struct host_platform {
     uint32_t rng;
     bool no_vbat;
     unsigned tx_frames;
+    /* the simulator's own API routes (host_api.c) and their made-up firmware update */
+    cn_engine *engine;
+    int upd_state;
+    int64_t upd_t0, upd_checked;
+    long upd_done, upd_total;
+    char upd_latest[24], upd_error[120];
 } host_platform;
+
+/* cn_platform.api for the simulator: system details, a Wi-Fi scan, and a pretend firmware update. */
+bool host_api(void *ctx, const cn_api_req *req, cn_api_resp *resp);
 
 host_platform *host_platform_create(simcar *car, const char *state_dir, bool stepped);
 void host_platform_free(host_platform *h);

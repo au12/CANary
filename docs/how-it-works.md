@@ -24,7 +24,7 @@ If nothing answers, the car is taken to be off and left alone.
 
 **Identifying it.** It reads which standard readings the car supports and its VIN, then picks
 a vehicle profile: the one whose VIN patterns match with the highest priority, or the one
-chosen under **Device > Vehicle**.
+chosen under **Settings > Vehicle**.
 
 **Learning what it answers.** A profile lists more requests than any one car will answer.
 Each is tried; one the car refuses or ignores is dropped. The result is stored, so later
@@ -137,7 +137,7 @@ When the device joins a known Wi-Fi network, and again whenever a drive ends in 
 4. It uploads each drive not yet on the server, 64 KB at a time. A lost connection resumes
    from where the server says it stopped.
 
-A week after a drive was uploaded (configurable under **Device > Storage**), its raw file is
+A week after a drive was uploaded (configurable under **Settings > Storage**), its raw file is
 deleted from the card. If the card runs nearly full before that, the oldest recordings go
 first, uploaded ones before the rest.
 
@@ -167,7 +167,7 @@ other chips to sleep and dozes, waking for a moment every two seconds to look at
 voltage. It restarts when the voltage rises the way it does when an alternator starts
 charging (above 13.3 V after having been lower, or a jump of 0.6 V), or when the button is
 pressed. If the battery falls below 11.6 V it goes to sleep straight away. The thresholds are
-under **Device > Power**.
+under **Settings > Power and sleep**.
 
 On a board that cannot measure the battery, CANary cannot tell when to wake and so does not
 sleep; power such a board from a switched supply.

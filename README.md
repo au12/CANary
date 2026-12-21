@@ -19,7 +19,7 @@
 
 ![Live data](docs/screenshots/device-live-dark.png)
 
-> **Where this stands.** Version 0.1.3 is the first public build. Everything here runs and is tested against a simulated car, and the firmware builds for the WiCAN Pro, but it has not yet completed its first drive in a real one. The standard OBD-II readings follow the published standard. The Volkswagen-specific ones come from a community database and still have to be confirmed on the car. Expect rough edges, and see [what is tested and what is not](#what-is-tested-and-what-is-not).
+> **Where this stands.** CANary runs in a 2018 Volkswagen Tiguan 2.0 TSI, the development car, and the profile has been reworked from its recorded drives since 0.3. Every other car is untested on the road: the generic OBD-II checks follow the published standard, and the BMW N55 profile has only its odometer confirmed on a real car. That is what help is most wanted for: [test your car](#help-add-your-car) and send the report.
 
 ## What it does
 
@@ -34,7 +34,7 @@ Most engine problems show up in the data long before a warning light does: boost
 - **What the car says about itself.** The engine computer's own self-test results against their limits (a pass that sits close to a limit is often the first sign of wear), the conditions saved with a fault, battery health around each start, and on BMWs the car's own service countdown.
 - **Every drive recorded** to the SD card: all readings, as fast as the car answers. Open a drive on the device to chart any of them.
 - **Glovebox keeps the long view.** Whenever the car is back on your Wi-Fi the device sends the odometer reading and uploads the drives recorded since last time. Glovebox analyses them again itself and builds a weekly report with trends. A week after a drive is safely uploaded, the device frees the space.
-- **Its own web page, no app and no cloud.** Open `http://canary.local` from a phone or a computer. Nothing leaves your network.
+- **Its own web page, no cloud.** Open `http://canary.local` from a phone or a computer, or use the [Glovebox](https://github.com/au12/glovebox) phone app over Bluetooth in the car. Nothing leaves your network except, when you ask, a check on GitHub for a newer version.
 - **Looks after the car.** It only ever reads, goes quiet when the car does, and sleeps when parked.
 
 ## What it checks
@@ -58,7 +58,7 @@ Every limit, the driving conditions each check waits for and where the numbers c
 
 ## The weekly report in Glovebox
 
-The device judges one drive at a time. [Glovebox](https://github.com/au12/glovebox) (a self-hosted vehicle maintenance tracker, on its `CANary` branch for now) keeps every drive and looks at the week: a verdict in plain words, what is new or getting worse, each finding against its limits with a trend over the past weeks, and every drive by day with the raw recording behind it. It prints as a report you can hand to a mechanic.
+The device judges one drive at a time. [Glovebox](https://github.com/au12/glovebox) (a self-hosted vehicle maintenance tracker, a drop-in replacement for LubeLogger) keeps every drive and looks at the week: a verdict in plain words, what is new or getting worse, each finding against its limits with a trend over the past weeks, and every drive by day with the raw recording behind it. It prints as a report you can hand to a mechanic.
 
 ![Weekly report in Glovebox](docs/screenshots/glovebox-report.png)
 
@@ -98,19 +98,33 @@ There is also an experimental build for a bare ESP32-S3 board with a CAN transce
 2. Plug the WiCAN Pro into the car, join its Wi-Fi network and open its configuration page.
 3. On the **System** tab, under **Firmware Update**, choose the file and click **Update**.
 4. After about a minute the device restarts as CANary. Join the network `CANary-XXXX` (password `canary-setup`) and open `http://192.168.4.1`.
-5. Under **Device**, add your home Wi-Fi. From then on the page is at `http://canary.local` whenever the car is home.
+5. Under **Settings > Wi-Fi**, add your home Wi-Fi. From then on the page is at `http://canary.local` whenever the car is home.
 
-CANary uses the same flash layout as the stock firmware, so you can go back the same way: upload MeatPi's firmware file under **Device > System** on CANary's page. Flashing over USB, recovery mode and what the button and the light do are covered in [docs/install.md](docs/install.md).
+Updates after that take one tap: **Settings > Update CANary** asks GitHub for the newest release and installs it, over CANary's own Wi-Fi or, without internet in the car, through the Glovebox phone app.
+
+CANary uses the same flash layout as the stock firmware, so you can go back the same way: install MeatPi's firmware file under **Settings > Update CANary > Install a file**. Flashing over USB, recovery mode and what the button and the light do are covered in [docs/install.md](docs/install.md).
 
 ## Connecting Glovebox
 
-1. Run the `canary` image of Glovebox (`ghcr.io/au12/glovebox:canary`).
-2. Open the vehicle in Glovebox and choose **CANary**. The page shows three values: the server's address, the vehicle number and, if your Glovebox has a login, a button that creates an API key.
-3. Enter them on the device under **Device > Glovebox** and save.
+The easy way is the Glovebox phone app: in the car with the ignition on, **Settings > CANary > Set up CANary**. It finds CANary over Bluetooth, gives it your Glovebox's address and a key of its own, and checks that Glovebox hears from it. After that the phone carries drives to Glovebox whenever CANary has no Wi-Fi.
+
+Without the app:
+
+1. Run Glovebox (`ghcr.io/au12/glovebox`) and turn on **Admin > CANary**.
+2. Open the vehicle in Glovebox and choose **CANary**, then **Settings**. The page shows three values: the server's address, the vehicle number and, if your Glovebox has a login, a key it makes for you.
+3. Enter them on the device under **Settings > Glovebox**.
 
 The device checks in within a minute, and again every time it joins Wi-Fi.
 
-![Glovebox settings on the device](docs/screenshots/device-settings.png)
+![Settings on the device](docs/screenshots/device-settings.png)
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/screenshots/mobile-settings.png" alt="Settings on a phone"></td>
+    <td width="33%"><img src="docs/screenshots/mobile-update.png" alt="Updating from GitHub"></td>
+    <td width="33%"><img src="docs/screenshots/mobile-test-car.png" alt="Testing a car for a profile"></td>
+  </tr>
+</table>
 
 ## It only reads
 
@@ -126,19 +140,24 @@ The details are in [docs/how-it-works.md](docs/how-it-works.md).
 
 Tested, for every release:
 
-- The whole engine (bus protocol, polling, checks, trip recording, upload, power decisions) runs unmodified on a desktop against a simulated car, with more than 600 automated checks over whole simulated drives.
-- The web interface is served by the simulator after two simulated days of driving. Pages are checked by hand in a browser at phone and desktop sizes; there is no scripted browser test yet.
+- The whole engine (bus protocol, polling, checks, trip recording, upload, power decisions) runs unmodified on a desktop against a simulated car, with more than 900 automated checks over whole simulated drives and 60 simulated days of use.
+- The pages in a real browser at phone and desktop sizes: every Settings page, downloads in a browser and in the phone app's way, updating, testing a car for a profile and the profile tools (`tools/ui-check.js`).
 - The full path from device to Glovebox: a simulated fortnight of driving uploaded over the real protocol, analysed by the server and compared with the device's own verdicts.
 - The firmware builds for the WiCAN Pro without warnings.
 
-Not yet:
+On a real car: the Tiguan above, its drives uploaded to Glovebox. Not yet:
 
-- **A real car.** The first on-car trial is the next step. Until then, treat the Volkswagen- and BMW-specific readings, their scaling and the self-test, freeze-frame and battery readings as unconfirmed. Readings confirmed on a car are marked on the Live page.
+- **Any other car,** on the road. The BMW profile's readings, scaling and checks are unconfirmed beyond the odometer.
 - **A tuned engine's limits.** The wider limits behind "The engine has a tune" are first values.
-- **The hardware drivers on the device itself:** SD card, clock, status light, sleep and wake. They follow MeatPi's published pin map and schematic.
 - **Current draw while asleep.** Not measured. If the car will stand for weeks, unplug the device until this is known.
 
-If you try it, **Device > Advanced** has a file that records what the car answered. [Open an issue](https://github.com/au12/CANary/issues) and attach it.
+## Help add your car
+
+1. With the ignition on and the engine off, open **Settings > Test this car for a profile** and run the **Standard** test (about 20 minutes; a battery charger helps). It only reads.
+2. Download the report and attach it to [a car report](https://github.com/au12/CANary/issues/new?template=car-report.md), with the year, model and engine.
+3. If something did not work, **Settings > Help and support** has the support bundle: one file with what is needed to find the cause.
+
+The files leave out the VIN's serial part, unit serial numbers, network names, addresses and keys. What the report holds is in [docs/vehicle-report.md](docs/vehicle-report.md).
 
 ## Documentation
 
@@ -150,6 +169,7 @@ If you try it, **Device > Advanced** has a file that records what the car answer
 | [Vehicle profiles](docs/profiles.md) | Adding a car or a check |
 | [Log format](docs/log-format.md) | The raw recording of a drive |
 | [Device API](docs/device-api.md) | What the web page uses, for your own tools |
+| [Vehicle report](docs/vehicle-report.md) | What "Test this car for a profile" asks and saves |
 | [Server protocol](docs/server-protocol.md) | What the device sends to Glovebox |
 | [Hardware](docs/hardware.md) | WiCAN Pro pin map, other boards |
 | [Development](docs/development.md) | Building, the simulator, tests, releases |

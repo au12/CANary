@@ -46,8 +46,6 @@ The Tiguan has now recorded thirteen drives (0.3.0 and 0.4.0), and they reshaped
 
 - **Install from the browser.** A web installer, so a first flash needs a USB cable and
   nothing else.
-- **Updates without downloading files.** The device checks GitHub for a newer release and
-  offers it, when asked to.
 - **Recording without an SD card.** Keep the current drive in memory and upload it at the next
   Wi-Fi contact.
 - **Faster polling.** Ask for several readings in one request where the control unit allows.
@@ -64,6 +62,9 @@ The Tiguan has now recorded thirteen drives (0.3.0 and 0.4.0), and they reshaped
   state-of-health readings.
 
 ## 4. More cars
+
+Help wanted most: **Settings > Test this car for a profile** makes the report a profile is written
+from, and anyone can send one.
 
 - More of the Volkswagen group on the existing base: Golf GTI and R, Jetta, Atlas, Audi A3, A4
   and Q5, and the earlier EA888 generations, where the cam adaptation is an established
@@ -125,7 +126,7 @@ run Home Assistant, it is always on, and installing an add-on is a few clicks.
 
 ## Not planned
 
-- **Anything that writes to the car.** Clearing codes, actuator tests, coding and adaptations
-  are deliberately out of reach of this firmware and will stay there.
+- **Anything that writes to the car.** Actuator tests, coding and adaptations are deliberately out
+  of reach of this firmware and will stay there. The one exception is clearing trouble codes, from
+  the Glovebox phone app only, with the engine off, after a confirmation (since 0.3.0).
 - **A cloud service.** Your car's data stays on your network.
-- **A phone app.** The web page works on a phone and can be added to the home screen.

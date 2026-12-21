@@ -513,14 +513,21 @@ cn_engine *cn_engine_create(const cn_platform *pf, cn_profile_loader loader, voi
         return NULL;
     }
     cn_trips_scan(e);
+    cn_report_scan(e);
     save_state(e);
     return e;
 }
 
 void cn_engine_destroy(cn_engine *e)
 {
-    if (e) free(e->discover.found);
     if (!e) return;
+    free(e->discover.found);
+    if (e->report) {
+        free(e->report->arena);
+        free(e->report->mem);
+        free(e->report);
+    }
+    free(e->part_body);
     if (e->trip.active) cn_trip_end(e, "shutdown");
     if (e->can_open && e->pf.can_close) e->pf.can_close(e->pf.ctx);
     cn_profile_free(e->profile);
@@ -1134,8 +1141,13 @@ static void run_adhoc(cn_engine *e)
     uint32_t id = 0;
     static uint8_t resp[256];
     if (e->can_open || open_can(e, e->can_bitrate ? e->can_bitrate : 500000)) {
-        e->bus_tx++;
-        result = cn_isotp_request(&e->pf, &req.addr, req.req, req.req_len, resp, sizeof(resp), 1000, &id);
+        if (req.any_rx) {
+            /* the reply address is not known: the first answer to this request from any diagnostic address */
+            result = cn_request_any(e, &req.addr, req.req, req.req_len, resp, sizeof(resp), 1000, &id);
+        } else {
+            e->bus_tx++;
+            result = cn_isotp_request(&e->pf, &req.addr, req.req, req.req_len, resp, sizeof(resp), 1000, &id);
+        }
     }
     lock(e);
     e->adhoc.result = result;
@@ -1158,6 +1170,7 @@ static void set_state(cn_engine *e, int vs)
 static void go_off(cn_engine *e, const char *why)
 {
     if (e->trip.active) cn_trip_end(e, why);
+    if (e->report && e->report->running) cn_report_stop(e, "The car stopped answering (ignition switched off?).");
     int64_t now = now_ms(e);
     lock(e);
     set_state(e, CN_VS_OFF);
@@ -1207,6 +1220,8 @@ bool cn_power_can_sleep(cn_engine *e, char *why, size_t why_len)
         reason = "running from USB power";
     else if (e->vs != CN_VS_OFF)
         reason = "vehicle is awake";
+    else if (now < e->busy_until_ms)
+        reason = e->busy_why[0] ? e->busy_why : "busy";
     else if (off_for < 30000)
         reason = "vehicle just turned off";
     else if (e->vbat < 11.6) {
@@ -1374,12 +1389,15 @@ void cn_vehicle_step(cn_engine *e)
     case CN_VS_RUN:
     case CN_VS_KOEO: {
         bool ui_active = now - e->last_ui_ms < 60000;
-        bool heartbeat_only = e->vs == CN_VS_KOEO && !ui_active && now - e->vs_since_ms > KOEO_FULL_MS;
+        bool testing = e->report && e->report->running;
+        bool heartbeat_only = e->vs == CN_VS_KOEO && !ui_active && !testing && now - e->vs_since_ms > KOEO_FULL_MS;
         if (heartbeat_only && !e->heartbeat_logged) {
             e->heartbeat_logged = true;
             cn_log(e, 'i', "Ignition on, engine off: polling reduced to a heartbeat");
         }
-        if (e->discover.running && e->vs == CN_VS_KOEO && (e->extra_tick++ % 8) != 0)
+        if (testing && e->vs == CN_VS_KOEO && (e->extra_tick++ % 16) != 0)
+            cn_report_step(e); /* every sixteenth step still polls, so an engine start is noticed */
+        else if (e->discover.running && e->vs == CN_VS_KOEO && (e->extra_tick++ % 8) != 0)
             cn_discover_step(e); /* every eighth step still polls, so an engine start is noticed */
         else if (e->dtc_phase >= 0 && !heartbeat_only)
             dtc_step(e);
@@ -1419,7 +1437,7 @@ void cn_vehicle_step(cn_engine *e)
                 e->trip.rpm_zero_since = 0;
                 if (e->dtc_read_wall || e->last_dtc_ms) log_dtc_event(e);
                 e->last_dtc_ms = now - DTC_INTERVAL_MS + 45000; /* re-read codes once the engine has settled */
-            } else if (!ui_active && !e->discover.running && now - e->vs_since_ms > KOEO_MAX_MS) {
+            } else if (!ui_active && !e->discover.running && !testing && now - e->vs_since_ms > KOEO_MAX_MS) {
                 go_off(e, "ignition left on");
             }
         } else {

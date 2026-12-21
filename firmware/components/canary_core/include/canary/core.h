@@ -80,6 +80,9 @@ int cn_mkdirs(const char *path);
 
 /* ───────────────────────── platform interface ───────────────────────── */
 
+struct cn_api_req;
+struct cn_api_resp;
+
 typedef struct {
     uint32_t id;
     uint8_t ext; /* 29-bit identifier */
@@ -144,6 +147,10 @@ typedef struct cn_platform {
      * board's real-time clock after it lost power). Drives recorded before the real time is known are
      * dated from it once the time arrives (cn_trips_redate). 0 when there is no such clock. */
     int64_t (*rel_s)(void *ctx);
+    /* Optional: API routes the platform serves itself (system details, Wi-Fi scan, firmware updates).
+     * cn_api_handle calls it for any /api/ path it does not know, so these routes answer the same over
+     * Wi-Fi and over the phone link. Returns true when it handled the request. */
+    bool (*api)(void *ctx, const struct cn_api_req *req, struct cn_api_resp *resp);
 } cn_platform;
 
 /* The clock is believed only between these (2024-01-01 and 2040-01-01, UTC). A real-time clock that lost
@@ -460,6 +467,7 @@ typedef struct {
     bool tuned; /* the engine runs a tune: checks use their "tuned" limits where the profile gives them */
     bool send_odometer; /* report the odometer to the server; off where something else already does (the phone app) */
     int tz_offset_min; /* local time = UTC + this; kept current by the web UI */
+    bool update_check; /* look for a new firmware on GitHub by itself, once a day on Wi-Fi (off unless switched on) */
 } cn_config;
 
 void cn_config_defaults(cn_config *c);
@@ -574,12 +582,14 @@ typedef struct {
 
 typedef struct {
     bool running, done;
-    int ecu;
+    cn_addr addr;     /* the control unit asked */
+    char unit[40];    /* and its name, for the page: "Engine (7E0)" */
     uint16_t from, to, cur;
     int nfound;
     cn_found *found; /* [CN_DISCOVER_MAX], allocated when a run starts */
     char stopped[64]; /* why it stopped early, if it did */
     int64_t started_ms;
+    uint32_t refused, timeouts; /* identifiers refused (any reason) and not answered at all */
 } cn_discover;
 
 typedef struct {
@@ -591,7 +601,62 @@ typedef struct {
     uint32_t resp_id;
     uint8_t resp[256];
     int elapsed_ms;
+    bool any_rx; /* "reply from: automatic" on an address outside 7E0-7E7: take the first reply that answers this request */
 } cn_adhoc;
+
+/* ───────────────────────── the vehicle report: everything a car answers (report.c) ───────────────────────── */
+
+#define CN_RPT_UNITS 40
+#define CN_RPT_OBD 6
+#define CN_RPT_RANGES 17 /* identifier ranges searched per unit, in order */
+
+enum { CN_RPT_QUICK = 0, CN_RPT_STANDARD, CN_RPT_THOROUGH, CN_RPT_EVERYTHING };
+
+typedef struct {
+    uint32_t tx, rx;
+    bool ext, ea;
+    uint8_t ta;
+    int8_t pecu;     /* the profile's control unit at this address, -1 none */
+    uint8_t role;    /* 1 engine, 2 transmission, 0 other: decides which identifiers are searched first */
+    bool silent;     /* stopped answering during the search */
+    uint16_t quiet;  /* requests in a row it did not answer */
+    uint32_t asked, answered, nrc31, nrc_other;
+    uint32_t searched; /* bit n: identifiers n×1000–n×1000+FFF searched in full (bit 15 also F100–F1FF) */
+    uint16_t ident_from, ident_to;
+} cn_rpt_unit;
+
+typedef struct {
+    bool running, done, complete;
+    int plan;
+    int phase;
+    char doing[128];  /* what it is asking now, in words */
+    char stopped[100]; /* why it ended early, if it did */
+    int64_t started_ms, finished_ms, started_wall, finished_wall, budget_ms;
+    int64_t sweep_ms;    /* time spent searching identifiers, for the estimate */
+    uint32_t swept;      /* identifiers asked during the search */
+    /* where it is */
+    int ci, cj;
+    uint32_t cur;
+    int task, ntasks;
+    uint16_t tasks[CN_RPT_UNITS * CN_RPT_RANGES]; /* unit << 8 | rank, in the order they are searched */
+    /* standard OBD-II: the units that answer, their support lists */
+    uint32_t obd_rx[CN_RPT_OBD];
+    int nobd;
+    uint32_t pid_bits[CN_RPT_OBD][8], info_bits[CN_RPT_OBD], mon_bits[CN_RPT_OBD][8];
+    /* control units found on the bus */
+    cn_rpt_unit units[CN_RPT_UNITS];
+    int nunits;
+    /* every answer kept, as records: kind, obd or unit index, id (2), length (2), data */
+    uint8_t *arena;
+    size_t arena_len, arena_cap;
+    uint32_t ndids, nnrc, nreadings;
+    bool full;
+    /* the finished report */
+    char file[160];     /* on storage, when there is storage */
+    char *mem;          /* otherwise in memory */
+    size_t size;
+    char name[64];      /* the name it downloads as */
+} cn_report;
 
 typedef struct cn_engine {
     cn_platform pf;
@@ -644,6 +709,15 @@ typedef struct cn_engine {
     cn_sync sync;
     cn_adhoc adhoc;
     cn_discover discover;
+    cn_report *report; /* the vehicle report, allocated when one is first started */
+    /* a body made for a request asked for in parts (cn_api_handle), kept for its later parts */
+    char *part_body;
+    size_t part_len;
+    char part_key[200];
+    int64_t part_ms;
+    /* something the platform is doing that must not be cut short by sleep (a firmware update) */
+    int64_t busy_until_ms;
+    char busy_why[48];
 
     /* the car's own self-tests, read once per drive */
     cn_selftest selftests[CN_MAX_SELFTESTS];
@@ -719,7 +793,11 @@ bool cn_freeze_step(cn_engine *e);        /* one request; false when there is no
 void cn_battery_sample_off(cn_engine *e, float v, int64_t now);
 void cn_battery_on_wake(cn_engine *e, int64_t now);
 bool cn_discover_step(cn_engine *e);      /* one request of a discovery run; false when none is running */
-const char *cn_discover_start(cn_engine *e, const char *ecu, uint16_t from, uint16_t to); /* NULL = started, else why not */
+/* Starts asking one control unit for every identifier from..to. NULL = started, else why not, in words. */
+const char *cn_discover_start(cn_engine *e, const cn_addr *unit, const char *name, uint16_t from, uint16_t to);
+/* A control unit from what a person typed: a profile unit's id ("engine"), or an address in hex ("7E0",
+ * "714/77E", "18DA10F1"). False with why when it is neither. */
+bool cn_unit_lookup(cn_engine *e, const char *text, const char *rx_text, cn_addr *out, char *name, size_t name_len, char *why, size_t why_len);
 void cn_json_selftests(cn_engine *e, cn_jw *w);
 void cn_json_service(cn_engine *e, cn_jw *w);
 char *cn_sync_checkin_json(cn_engine *e); /* the check-in body; the caller frees it */
@@ -777,7 +855,7 @@ bool cn_pack_recording(const char *src, const char *dst, uint32_t *raw_crc, long
 
 /* ───────────────────────────── HTTP API ───────────────────────────── */
 
-typedef struct {
+typedef struct cn_api_req {
     const char *method;
     const char *path;  /* without query string */
     const char *query; /* may be NULL */
@@ -786,18 +864,93 @@ typedef struct {
     bool phone_app; /* from the Glovebox phone app (over the Bluetooth link, or the engine inside the app) */
 } cn_api_req;
 
-typedef struct {
+typedef struct cn_api_resp {
     int status;
     const char *content_type;
     cn_buf body;
     char send_file[160]; /* when set the platform streams this file instead of body */
-    char download_name[64];
+    char download_name[64]; /* offered as the file's name (Content-Disposition), for a body or a file */
+    /* A part of send_file: from file_offset, at most file_length bytes (0 = to the end). Set by
+       cn_api_handle when the request asked for "offset" and "length". */
+    long file_offset, file_length;
+    long total;      /* with a part (of a file or a body): the size of the whole, else 0 */
+    bool redact_vin; /* streaming send_file: pass every chunk through cn_redact_vin first (drive recordings) */
 } cn_api_resp;
+
+/* Any GET may ask for a part of its answer with "offset" and "length" (bytes). The phone link carries at
+ * most one 64 KB message, so the pages fetch big answers (the support table, a drive, a report) in parts
+ * of CN_API_PART. A body is made once, at offset 0, and the later parts come from that copy, so the parts
+ * always fit together even while readings change. */
+#define CN_API_PART (48 * 1024)
+/* The largest answer the phone link sends in one message; anything bigger has to be asked for in parts. */
+#define CN_LINK_REPLY_MAX (60 * 1024)
 
 /* Returns false when the path is not an API route (platform serves static files). */
 bool cn_api_handle(cn_engine *e, const cn_api_req *req, cn_api_resp *resp);
+/* Replaces the serial part (last six characters) of every copy of vin in buf with '*'. */
+void cn_redact_vin(char *buf, size_t n, const char *vin);
+/* Reads bytes [off, off + len) of an open file into buf with the VIN's serial part masked wherever it is.
+ * The read reaches CN_REDACT_MARGIN bytes either side, so a VIN across the window's edge is found too:
+ * buf needs room for len + 2 * CN_REDACT_MARGIN. Returns where the window starts in buf; *got is how
+ * many of its bytes the file has (0 at the end). */
+#define CN_REDACT_MARGIN 32
+char *cn_file_window(FILE *f, long off, size_t len, char *buf, size_t *got, const char *vin);
+/* The size of a file in bytes, -1 when it cannot be read. */
+long cn_file_size(const char *path);
 bool cn_query_get(const char *query, const char *key, char *out, size_t n);
 bool cn_ct_equal(const char *a, const char *b, size_t n);
+
+/* ───────────────────────────── the vehicle report (report.c) ───────────────────────────── */
+
+/* Asks a physical address whose reply address is not known: the first answer to this request from any
+ * diagnostic address counts (positive, or a refusal as CN_ERR_NRC). *from is where it came from, 0 if
+ * none answered. Needs the raw CAN bus (not an adapter that frames for us). */
+int cn_request_any(cn_engine *e, const cn_addr *a, const uint8_t *req, int req_len, uint8_t *resp, int resp_cap, int timeout_ms,
+                   uint32_t *from);
+/* Offers a report left on storage from before a restart. */
+void cn_report_scan(cn_engine *e);
+/* Starts a report with one of CN_RPT_*. NULL when it started, else why not, in words. */
+const char *cn_report_start(cn_engine *e, int plan);
+/* Ends a report early; what it found so far is kept and can be downloaded. */
+void cn_report_stop(cn_engine *e, const char *why);
+/* One request of a running report, from the vehicle task. False when none is running. */
+bool cn_report_step(cn_engine *e);
+/* Why a report could not start now, or NULL when it could. */
+const char *cn_report_blocked(cn_engine *e);
+void cn_json_report_status(cn_engine *e, cn_jw *w);
+/* Decodes an OBD-II self-test result's units and scaling (SAE J1979 unit and scaling ID). */
+bool cn_uas_scale(uint8_t id, uint16_t raw, double *out, const char **unit);
+
+/* ───────────────────────────── firmware updates (helpers; the download is the platform's) ───────────────────────────── */
+
+/* Compares two versions like 0.6.0 and 0.10.0-rc1: <0, 0 or >0. A version with a suffix comes before
+ * the same version without one. */
+int cn_version_cmp(const char *a, const char *b);
+
+typedef struct {
+    char version[24];    /* "0.7.0", from the tag "v0.7.0" */
+    char name[64];       /* "CANary 0.7.0" */
+    char published[24];  /* ISO 8601 */
+    char *notes;         /* the release notes (markdown), malloc'd; the caller frees */
+    char asset_url[256]; /* the firmware for the update page */
+    char sums_url[256];  /* SHA256SUMS */
+    char page_url[160];  /* the release's page on GitHub */
+    long asset_size;
+    bool prerelease;
+} cn_release;
+
+/* Reads a GitHub release (the API's JSON) and finds the asset named <asset_prefix><version>.bin. */
+bool cn_release_parse(const char *json, const char *asset_prefix, cn_release *out, char *why, size_t why_len);
+/* Finds a file's SHA-256 in a SHA256SUMS text ("<hex>  <name>" per line). */
+bool cn_sums_find(const char *sums, const char *name, char hex[65]);
+
+/* ───────────────────────────── support files ───────────────────────────── */
+
+/* The device log (device.log.1 then device.log) with the VIN's serial part, the Wi-Fi network names and
+ * the Glovebox address taken out, for sending with a problem report. */
+void cn_support_log(cn_engine *e, cn_buf *out);
+/* The same, for any text: the VIN's serial part, network names, the Glovebox address. */
+void cn_redact_text(cn_engine *e, cn_buf *b);
 
 /* Clears the stored emissions trouble codes (OBD service 04): the one write CANary may make. Only for
  * the Glovebox phone app, with the ignition on and the engine off, after the person confirmed. Writes

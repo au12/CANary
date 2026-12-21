@@ -107,19 +107,27 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n)
 #if defined(FZ_API)
     static const char *const paths[] = {"/api/status", "/api/live", "/api/signals", "/api/findings", "/api/dtcs", "/api/trips",
                                         "/api/config", "/api/profile", "/api/events", "/api/support", "/api/sync", "/api/time",
-                                        "/api/diag/request", "/api/wake", "/api/trips/x/series", NULL};
-    uint8_t sel = fz_u8(&g_in);
+                                        "/api/diag/request", "/api/wake", "/api/trips/x/series", "/api/support/bundle",
+                                        "/api/support/debug", "/api/support/snapshot", "/api/support/log", "/api/units",
+                                        "/api/report", "/api/report/start", "/api/report/stop", "/api/report/file",
+                                        "/api/discover", "/api/devicelog", "/api/trips/x/log", NULL};
+    uint8_t sel = fz_u8(&g_in), which = fz_u8(&g_in);
     char *path = fz_part(&g_in), *query = fz_part(&g_in), *body = fz_part(&g_in);
-    const char *p = paths[sel % 16];
+    const char *p = paths[which % 28];
     if (!p || (sel & 0x80)) p = path;
     char full[300];
-    if (sel % 16 == 14 && g_e->ntrips) {
+    if (which % 28 == 26 && g_e->ntrips) {
+        snprintf(full, sizeof(full), "/api/trips/%s/log", g_e->trips[0].id);
+        p = full;
+    }
+    if (which % 28 == 14 && g_e->ntrips) {
         snprintf(full, sizeof(full), "/api/trips/%s/series", g_e->trips[0].id);
         p = full;
     }
     api(sel & 0x40 ? "POST" : "GET", p, query, body);
     g_e->reboot_requested = g_e->format_requested = false;
-    if ((sel & 0x30) == 0x30) cn_vehicle_step(g_e);
+    if ((sel & 0x30) == 0x30)
+        for (int i = 0; i < 1 + (sel & 0x0F); i++) cn_vehicle_step(g_e); /* lets a started report or search take steps */
     free(path);
     free(query);
     free(body);

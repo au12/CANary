@@ -107,6 +107,25 @@ simulator serves the files straight from disk, so edit and reload. For the firmw
 Unit conversion and the limit gauge exist twice, in `firmware/web/app.js` and in Glovebox's
 `CanaryFormat.cs`. Change them together.
 
+The same pages run inside the Glovebox phone app, over Bluetooth (`window.CANARY_APP`). There a
+message carries at most 64 KB, so anything bigger is fetched in 48 KB parts (`fetchAll` in
+`app.js`); files are saved, links opened and releases fetched through the app
+([phone-link.md](phone-link.md#what-the-pages-ask-of-the-app)). Glovebox copies the pages with
+`apps/android/tools/sync-canary.sh`.
+
+`tools/ui-check.js` drives the pages in Chrome against two simulators, one parked and one with the
+ignition on (`--koeo 1`): every Settings page at phone and desktop sizes, settings that save on
+their own, downloads in a browser and the app's way (through a stand-in bridge), updating, testing a
+car for a profile and the profile tools. CI runs it for every release. `--readme docs/screenshots`
+retakes the README's Settings pictures.
+
+```
+build-host/canary-sim --scenario worn --days 1 --port 8097 --state /tmp/simA &
+build-host/canary-sim --scenario worn --koeo 1 --speed 4 --port 8098 --state /tmp/simK &
+curl -X POST http://127.0.0.1:8098/api/wake
+node tools/ui-check.js            # needs playwright-core and Chrome
+```
+
 ## Firmware
 
 Needs [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/get-started/).

@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 static int64_t now_ms(cn_engine *e) { return e->pf.mono_ms(e->pf.ctx); }
 static void lock(cn_engine *e) { if (e->pf.lock) e->pf.lock(e->pf.ctx); }
@@ -44,7 +45,7 @@ static const uas_t k_uas[] = {
 };
 #define UAS_N ((int)(sizeof(k_uas) / sizeof(k_uas[0])))
 
-static bool uas_scale(uint8_t id, uint16_t raw, double *out, const char **unit)
+bool cn_uas_scale(uint8_t id, uint16_t raw, double *out, const char **unit)
 {
     bool sign = id >= 0x81;
     int base = sign ? id - 0x80 : id;
@@ -146,7 +147,7 @@ static void parse_selftests(cn_engine *e, const uint8_t *d, int len, uint32_t sr
         double v, lo, hi;
         uint16_t rv = (uint16_t)(r[3] << 8 | r[4]), rl = (uint16_t)(r[5] << 8 | r[6]), rh = (uint16_t)(r[7] << 8 | r[8]);
         if (r[0] == 0 || (r[0] & 0x1F) == 0) continue; /* support bitmaps, not results */
-        if (!uas_scale(r[2], rv, &v, &unit) || !uas_scale(r[2], rl, &lo, &unit) || !uas_scale(r[2], rh, &hi, &unit)) continue;
+        if (!cn_uas_scale(r[2], rv, &v, &unit) || !cn_uas_scale(r[2], rl, &lo, &unit) || !cn_uas_scale(r[2], rh, &hi, &unit)) continue;
         t->mid = r[0];
         t->tid = r[1];
         t->uas = r[2];
@@ -393,33 +394,123 @@ void cn_battery_on_wake(cn_engine *e, int64_t now)
 
 /* ───────────── discovery ───────────── */
 
-const char *cn_discover_start(cn_engine *e, const char *ecu, uint16_t from, uint16_t to)
+static bool hex_only(const char *t)
+{
+    if (!*t) return false;
+    if (t[0] == '0' && (t[1] == 'x' || t[1] == 'X')) t += 2;
+    for (; *t; t++)
+        if (!((*t >= '0' && *t <= '9') || (*t >= 'a' && *t <= 'f') || (*t >= 'A' && *t <= 'F'))) return false;
+    return true;
+}
+
+bool cn_unit_lookup(cn_engine *e, const char *text, const char *rx_text, cn_addr *out, char *name, size_t name_len, char *why, size_t why_len)
+{
+    char t[40], rxs[40] = "";
+    cn_strlcpy(t, text ? text : "", sizeof(t));
+    cn_strlcpy(rxs, rx_text ? rx_text : "", sizeof(rxs));
+    /* "714/77E" names both addresses at once */
+    char *slash = strchr(t, '/');
+    if (slash) {
+        *slash = 0;
+        if (!rxs[0]) cn_strlcpy(rxs, slash + 1, sizeof(rxs));
+    }
+    for (char *c = t; *c; c++)
+        if (*c == ' ') memmove(c, c + 1, strlen(c));
+    for (char *c = rxs; *c; c++)
+        if (*c == ' ') memmove(c, c + 1, strlen(c));
+    memset(out, 0, sizeof(*out));
+    const cn_profile *p = e->profile;
+    /* a unit of the profile in use, by its id: engine, trans, cluster */
+    for (int i = 1; p && i < p->necus; i++) {
+        const cn_ecu *c = &p->ecus[i];
+        if (strcasecmp(c->id, t) != 0 || !c->tx) continue;
+        out->tx = c->tx;
+        out->rx = c->rx;
+        out->ext = c->ext;
+        out->ea = c->ea;
+        out->ta = c->ta;
+        if (c->ea) snprintf(name, name_len, "%s (%X/%02X)", c->name, (unsigned)c->tx, c->ta);
+        else snprintf(name, name_len, "%s (%X)", c->name, (unsigned)c->tx);
+        return true;
+    }
+    bool ok = false;
+    uint32_t tx = hex_only(t) ? cn_parse_u32(t, 16, &ok) : 0;
+    if (!ok || !tx || tx > 0x1FFFFFFF) {
+        snprintf(why, why_len, "\"%s\" is neither a control unit of this profile nor an address in hex (like 7E0).", t);
+        return false;
+    }
+    out->tx = tx;
+    out->ext = tx > 0x7FF;
+    if (rxs[0]) {
+        bool rok = false;
+        uint32_t rx = hex_only(rxs) ? cn_parse_u32(rxs, 16, &rok) : 0;
+        if (!rok || !rx || rx > 0x1FFFFFFF) {
+            snprintf(why, why_len, "\"%s\" is not an address in hex.", rxs);
+            return false;
+        }
+        out->rx = rx;
+    } else if (!out->ext && tx >= 0x7E0 && tx <= 0x7E7) {
+        out->rx = tx + 8;
+    } else if (out->ext && (tx & 0xFFFF00FFu) == 0x18DA00F1u) {
+        out->rx = 0x18DAF100u | ((tx >> 8) & 0xFF);
+    } else {
+        /* where it answers from: the profile's unit at that address, a unit the vehicle report found, or
+           found out on the first request */
+        for (int i = 1; p && i < p->necus; i++)
+            if (p->ecus[i].tx == tx && !p->ecus[i].ea) out->rx = p->ecus[i].rx;
+        for (int i = 0; !out->rx && e->report && i < e->report->nunits; i++)
+            if (e->report->units[i].tx == tx && !e->report->units[i].ea) out->rx = e->report->units[i].rx;
+    }
+    const char *known = NULL;
+    for (int i = 1; p && i < p->necus; i++)
+        if (p->ecus[i].tx == tx && !p->ecus[i].ea) known = p->ecus[i].name;
+    if (known) snprintf(name, name_len, "%s (%X)", known, (unsigned)tx);
+    else if (!out->ext && tx == 0x7E0) snprintf(name, name_len, "Engine (7E0)");
+    else if (!out->ext && tx == 0x7E1) snprintf(name, name_len, "Transmission (7E1)");
+    else snprintf(name, name_len, "The unit at %X", (unsigned)tx);
+    return true;
+}
+
+const char *cn_discover_start(cn_engine *e, const cn_addr *unit, const char *name, uint16_t from, uint16_t to)
 {
     cn_profile *p = e->profile;
-    if (!p) return "no vehicle profile loaded";
-    if (e->discover.running) return "a search is already running";
-    if (e->vs != CN_VS_KOEO) return e->vs == CN_VS_RUN ? "the engine is running; switch it off and leave the ignition on"
-                                                         : "the car is not answering; switch the ignition on";
-    if (to < from || to - from > 4095) return "choose a range of at most 4096 identifiers";
-    int idx = -1;
-    for (int i = 1; i < p->necus; i++)
-        if (!strcmp(p->ecus[i].id, ecu ? ecu : "")) idx = i;
-    if (idx < 0) return "unknown control unit";
+    if (!p) return "No vehicle profile is loaded.";
+    if (e->discover.running) return "A search is already running.";
+    if (e->report && e->report->running) return "The vehicle test is running. Let it finish first.";
+    if (e->vs != CN_VS_KOEO) return e->vs == CN_VS_RUN ? "Switch the engine off and leave the ignition on."
+                                                         : "The car is not answering. Switch the ignition on (engine off).";
+    if (to < from || to - from > 4095) return "Choose a range of at most 4096 identifiers (for example 1000 to 1FFF).";
+    if (unit->ea && !unit->rx) return "That unit needs its reply address.";
+    if (!unit->rx && (unit->ext || e->pf.request)) return "Give the address the unit answers from too (Reply from).";
     if (!e->discover.found) e->discover.found = calloc(CN_DISCOVER_MAX, sizeof(cn_found));
-    if (!e->discover.found) return "not enough memory";
+    if (!e->discover.found) return "Not enough memory.";
     lock(e);
     e->discover.running = true;
     e->discover.done = false;
-    e->discover.ecu = idx;
+    e->discover.addr = *unit;
+    cn_strlcpy(e->discover.unit, name ? name : "", sizeof(e->discover.unit));
     e->discover.from = from;
     e->discover.to = to;
     e->discover.cur = from;
     e->discover.nfound = 0;
+    e->discover.refused = e->discover.timeouts = 0;
     e->discover.stopped[0] = 0;
     e->discover.started_ms = now_ms(e);
     unlock(e);
-    cn_log(e, 'i', "Asking %s which identifiers %04X to %04X it answers", p->ecus[idx].name, from, to);
+    cn_log(e, 'i', "Asking %s which identifiers %04X to %04X it answers", e->discover.unit, from, to);
     return NULL;
+}
+
+static void discover_end(cn_engine *e, const char *why)
+{
+    cn_discover *d = &e->discover;
+    lock(e);
+    if (why) cn_strlcpy(d->stopped, why, sizeof(d->stopped));
+    d->running = false;
+    d->done = true;
+    int nfound = d->nfound;
+    unlock(e);
+    cn_log(e, 'i', "Search %s: %d identifiers answered", why ? "stopped" : "finished", nfound);
 }
 
 bool cn_discover_step(cn_engine *e)
@@ -427,21 +518,31 @@ bool cn_discover_step(cn_engine *e)
     cn_discover *d = &e->discover;
     if (!d->running) return false;
     if (e->vs != CN_VS_KOEO) {
-        lock(e);
-        cn_strlcpy(d->stopped, e->vs == CN_VS_RUN ? "stopped: the engine was started" : "stopped: the car stopped answering", sizeof(d->stopped));
-        d->running = false;
-        d->done = true;
-        unlock(e);
+        discover_end(e, e->vs == CN_VS_RUN ? "the engine was started" : "the car stopped answering");
         return false;
     }
-    cn_ecu *c = &e->profile->ecus[d->ecu];
-    cn_addr a = {.tx = c->tx, .rx = c->rx, .ext = c->ext, .ea = c->ea, .ta = c->ta};
-    uint8_t req[3] = {0x22, (uint8_t)(d->cur >> 8), (uint8_t)d->cur};
     static uint8_t resp[CN_ISOTP_MAX];
-    e->bus_tx++;
-    int n = cn_isotp_request(&e->pf, &a, req, 3, resp, sizeof(resp), 120, NULL);
+    uint8_t req[3] = {0x22, (uint8_t)(d->cur >> 8), (uint8_t)d->cur};
+    int n;
+    if (!d->addr.rx) {
+        /* the reply address is not known yet: the first answer from any diagnostic address tells it */
+        uint32_t from = 0;
+        n = cn_request_any(e, &d->addr, req, 3, resp, sizeof(resp), 150, &from);
+        if (from) {
+            lock(e);
+            d->addr.rx = from;
+            snprintf(d->unit + strlen(d->unit), sizeof(d->unit) - strlen(d->unit), ", answers from %X", (unsigned)from);
+            unlock(e);
+        } else if (d->cur - d->from >= 15) {
+            discover_end(e, "nothing answered at that address");
+            return true;
+        }
+    } else {
+        e->bus_tx++;
+        n = cn_isotp_request(&e->pf, &d->addr, req, 3, resp, sizeof(resp), 120, NULL);
+    }
     lock(e);
-    if (n >= 3 && resp[1] == req[1] && resp[2] == req[2]) {
+    if (n >= 3 && resp[0] == 0x62 && resp[1] == req[1] && resp[2] == req[2]) {
         e->bus_rx++;
         e->last_response_ms = now_ms(e);
         if (d->nfound < CN_DISCOVER_MAX) {
@@ -452,17 +553,14 @@ bool cn_discover_step(cn_engine *e)
         }
     } else if (CN_IS_NRC(n)) {
         e->last_response_ms = now_ms(e); /* a refusal proves the unit is awake */
+        d->refused++;
+    } else if (n == CN_ERR_TIMEOUT) {
+        d->timeouts++;
     }
-    if (d->cur >= d->to || d->nfound >= CN_DISCOVER_MAX) {
-        d->running = false;
-        d->done = true;
-        if (d->nfound >= CN_DISCOVER_MAX) cn_strlcpy(d->stopped, "stopped: list full", sizeof(d->stopped));
-    } else {
-        d->cur++;
-    }
-    bool finished = d->done;
-    int nfound = d->nfound;
+    bool full = d->nfound >= CN_DISCOVER_MAX, end = d->cur >= d->to;
+    if (!end && !full) d->cur++;
     unlock(e);
-    if (finished) cn_log(e, 'i', "Search finished: %d identifiers answered", nfound);
+    if (full) discover_end(e, "stopped: the list is full");
+    else if (end) discover_end(e, NULL);
     return true;
 }

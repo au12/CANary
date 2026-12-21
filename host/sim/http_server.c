@@ -54,9 +54,11 @@ static void send_head(int fd, int status, const char *ctype, long len, const cha
     send_all(fd, head, (size_t)n);
 }
 
-static void send_file(int fd, const char *path, const char *ctype, const char *download)
+/* A file, or the part of it the request asked for, as the device sends it: drive recordings with the
+ * VIN's serial part taken out. */
+static void send_file(int fd, const cn_api_resp *r, const char *vin)
 {
-    FILE *f = fopen(path, "rb");
+    FILE *f = fopen(r->send_file, "rb");
     if (!f) {
         const char *msg = "{\"ok\":false,\"error\":\"not found\"}";
         send_head(fd, 404, "application/json", (long)strlen(msg), NULL);
@@ -64,14 +66,29 @@ static void send_file(int fd, const char *path, const char *ctype, const char *d
         return;
     }
     fseek(f, 0, SEEK_END);
-    long len = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    char extra[160] = "";
-    if (download && download[0]) snprintf(extra, sizeof(extra), "Content-Disposition: attachment; filename=\"%s\"\r\n", download);
-    send_head(fd, 200, ctype, len, extra);
-    char buf[8192];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) send_all(fd, buf, n);
+    long size = ftell(f), from = 0, len = size;
+    if (r->file_length) {
+        from = r->file_offset < size ? r->file_offset : size;
+        len = r->file_length < 0 ? 0 : (r->file_length < size - from ? r->file_length : size - from);
+    }
+    fseek(f, from, SEEK_SET);
+    char extra[220] = "";
+    int o = 0;
+    if (r->download_name[0]) o += snprintf(extra + o, sizeof(extra) - (size_t)o, "Content-Disposition: attachment; filename=\"%s\"\r\n", r->download_name);
+    if (r->file_length) snprintf(extra + o, sizeof(extra) - (size_t)o, "X-Canary-Total: %ld\r\n", size);
+    send_head(fd, 200, r->content_type, len, extra);
+    char buf[8192 + 2 * CN_REDACT_MARGIN];
+    long sent = 0, at = from;
+    while (sent < len) {
+        size_t want = (size_t)(len - sent) < 8192 ? (size_t)(len - sent) : 8192, n;
+        const char *out = buf;
+        if (r->redact_vin) out = cn_file_window(f, at, want, buf, &n, vin);
+        else n = fread(buf, 1, want, f);
+        if (!n) break;
+        send_all(fd, out, n);
+        sent += (long)n;
+        at += (long)n;
+    }
     fclose(f);
 }
 
@@ -110,29 +127,16 @@ static void *serve(void *arg)
         memset(&resp, 0, sizeof(resp));
         if (cn_api_handle(c->e, &req, &resp)) {
             if (resp.send_file[0]) {
-                send_file(c->fd, resp.send_file, resp.content_type, resp.download_name);
+                send_file(c->fd, &resp, c->e->vin);
             } else {
-                send_head(c->fd, resp.status, resp.content_type, (long)resp.body.len, NULL);
+                char extra[220] = "";
+                int o = 0;
+                if (resp.download_name[0])
+                    o += snprintf(extra + o, sizeof(extra) - (size_t)o, "Content-Disposition: attachment; filename=\"%s\"\r\n", resp.download_name);
+                if (resp.total) snprintf(extra + o, sizeof(extra) - (size_t)o, "X-Canary-Total: %ld\r\n", resp.total);
+                send_head(c->fd, resp.status, resp.content_type, (long)resp.body.len, extra);
                 send_all(c->fd, resp.body.p ? resp.body.p : "", resp.body.len);
             }
-        } else if (!strcmp(target, "/api/wifi/scan")) {
-            const char *nets = "{\"networks\":[{\"ssid\":\"HomeNet\",\"rssi\":-48,\"secure\":true},{\"ssid\":\"HomeNet-Guest\",\"rssi\":-55,\"secure\":true},"
-                               "{\"ssid\":\"Garage\",\"rssi\":-71,\"secure\":true},{\"ssid\":\"xfinitywifi\",\"rssi\":-83,\"secure\":false}]}";
-            send_head(c->fd, 200, "application/json", (long)strlen(nets), NULL);
-            send_all(c->fd, nets, strlen(nets));
-        } else if (!strcmp(target, "/api/system")) {
-            char sys[512];
-            snprintf(sys, sizeof(sys),
-                     "{\"fw\":\"%s\",\"build\":\"simulator\",\"idf\":\"host\",\"board\":\"%s\",\"device\":\"%s\",\"recovery\":false,"
-                     "\"reset_reason\":\"power on\",\"partition\":\"ota_0\",\"heap_free\":182344,\"heap_min\":141200,\"psram_free\":7912448,"
-                     "\"obd_chip\":\"MIC3624 v2.3.19\",\"sd_card\":\"SD32G 29.7 GB\",\"sd_mounted\":true,\"uptime_s\":%lld}",
-                     CN_FW_VERSION, c->e->board, c->e->device_id, (long long)((c->e->pf.mono_ms(c->e->pf.ctx) - c->e->boot_mono) / 1000));
-            send_head(c->fd, 200, "application/json", (long)strlen(sys), NULL);
-            send_all(c->fd, sys, strlen(sys));
-        } else if (!strcmp(target, "/api/ap") && !strcmp(method, "POST")) {
-            const char *msg = "{\"ok\":true}";
-            send_head(c->fd, 200, "application/json", (long)strlen(msg), NULL);
-            send_all(c->fd, msg, strlen(msg));
         } else {
             const char *msg = "{\"ok\":false,\"error\":\"not available in the simulator\"}";
             send_head(c->fd, 404, "application/json", (long)strlen(msg), NULL);
@@ -142,9 +146,13 @@ static void *serve(void *arg)
     } else if (strstr(target, "..")) {
         send_head(c->fd, 400, "text/plain", 0, NULL);
     } else {
+        cn_api_resp page;
+        memset(&page, 0, sizeof(page));
         char path[700];
         snprintf(path, sizeof(path), "%s%s", c->web_dir, !strcmp(target, "/") ? "/index.html" : target);
-        send_file(c->fd, path, mime(path), NULL);
+        cn_strlcpy(page.send_file, strlen(path) < sizeof(page.send_file) ? path : "", sizeof(page.send_file));
+        page.content_type = mime(path);
+        send_file(c->fd, &page, NULL);
     }
 done:
     cn_buf_free(&in);

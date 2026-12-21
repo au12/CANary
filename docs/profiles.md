@@ -25,15 +25,18 @@ car answers standard OBD-II plus the Volkswagen identifiers, which is enough to 
 profile parses and its checks behave.
 
 **On the device, from the SD card.** Put the file in `canary/profiles/<id>.json` on the card.
-It appears under **Device > Vehicle** next to the built-in ones, and a file with the same id as
+It appears under **Settings > Vehicle** next to the built-in ones, and a file with the same id as
 a built-in profile replaces it. No rebuild needed.
 
 **Built in.** Add the file to `profiles/` and build. A file that is not valid JSON stops the
 build, and the host tests load every profile and fail on one the engine rejects.
 
-Two tools on the device help when working out a car. **Device > Advanced > What this car
-answers** lists every request in the profile and whether the car answered it. **Ask a control
-unit directly** sends a single read request and shows the raw reply.
+Start with **Settings > Test this car for a profile**: it finds the car's control units, what each
+says about itself and which identifiers each answers, and saves a report to write the profile from
+(its format is in [vehicle-report.md](vehicle-report.md)). **Settings > Tools for profile makers**
+then checks one thing at a time: **What this car answers** lists every request in the profile and
+whether the car answered it, **Ask a control unit** sends a single read request and shows the raw
+reply, and **Search a unit's identifiers** asks one unit for a range.
 
 ## A small example
 
@@ -57,7 +60,7 @@ way to recognise it:
 | --- | --- |
 | `schema` | `1` |
 | `id` | Lower-case letters, digits, `-` and `_`. The file is `<id>.json`. |
-| `name`, `description` | Shown under **Device > Vehicle** |
+| `name`, `description` | Shown under **Settings > Vehicle** |
 | `extends` | Profiles to build on, applied in order before this one |
 | `match` | `vin`: patterns where `?` stands for one character and `*` for any number. `priority`: among all matching profiles the highest wins (default 10). A profile without `match` is only used when chosen by hand or extended. |
 | `can` | `bitrate` and `id_bits` (11 or 29) if the car needs them pinned. Leave out to detect. |
@@ -264,5 +267,6 @@ unsure: CANary uses the first that answers and ignores the rest.
 1. Build on the closest existing profile.
 2. Run it in the simulator, then on the car from the SD card.
 3. Compare readings with a scan tool you trust, at idle and on a drive.
-4. Open a pull request with the profile and the file from **Device > Advanced > What this car
-   answers**. Say which model, year and engine it was tested on.
+4. Open a pull request with the profile, the vehicle report from **Settings > Test this car for a
+   profile** and the file from **Settings > Tools for profile makers > What this car answers**.
+   Say which model, year and engine it was tested on.

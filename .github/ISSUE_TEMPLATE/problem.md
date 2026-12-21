@@ -13,5 +13,6 @@ labels: bug
 
 **CANary version, and the car or simulator scenario:**
 
-If it happened on a device, the last lines of **Device > Activity** usually explain a lot.
-The full log downloads from the same place.
+If it happened on a device, please attach the **support bundle** from **Settings > Help and
+support**: debug info, a snapshot of every reading and the device log in one file. It leaves out
+the VIN's serial part, network names, addresses and keys.

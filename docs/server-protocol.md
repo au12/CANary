@@ -5,7 +5,7 @@ than Glovebox. Glovebox's side is described in its
 [docs/canary.md](https://github.com/au12/glovebox/blob/CANary/docs/canary.md).
 
 The device is always the client. It talks to exactly one server, the one entered under
-**Device > Glovebox**, over HTTP or HTTPS. With HTTPS the server's certificate must chain to a
+**Settings > Glovebox**, over HTTP or HTTPS. With HTTPS the server's certificate must chain to a
 public certificate authority.
 
 ## Authentication
@@ -148,10 +148,10 @@ arrive packed after an unpacked start or the other way round; a server keeps the
 ## Errors
 
 Any reply that is not a 200 with the expected JSON ends the sync. The device shows the reason
-under **Device > Glovebox**, keeps everything, and tries again at the next opportunity.
+under **Settings > Glovebox**, keeps everything, and tries again at the next opportunity.
 
 ## After the upload
 
 The device notes when each drive was fully uploaded. After the number of days set under
-**Device > Storage** (seven by default) it deletes the recording from the card and keeps the
+**Settings > Storage** (seven by default) it deletes the recording from the card and keeps the
 summary.

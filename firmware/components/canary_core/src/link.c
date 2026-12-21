@@ -264,26 +264,49 @@ static void handle_api(cn_link *l, char *p, size_t len)
     memset(&resp, 0, sizeof(resp));
     cn_buf out;
     cn_buf_init(&out);
-    char head[96];
+    char head[160];
+    static const char too_big[] = "{\"ok\":false,\"error\":\"That is too big for one Bluetooth message. The Glovebox app asks for it in "
+                                  "parts once it is up to date; until then, open CANary's page over Wi-Fi.\"}";
     if (!cn_api_handle(l->e, &req, &resp)) {
         snprintf(head, sizeof(head), "404\napplication/json\n\n");
         cn_buf_puts(&out, head);
-        cn_buf_puts(&out, "{\"ok\":false,\"error\":\"no such endpoint\"}");
+        cn_buf_puts(&out, "{\"ok\":false,\"error\":\"This CANary does not know that request. Is its firmware older than the app?\"}");
     } else if (resp.send_file[0]) {
-        size_t n = 0;
-        char *data = cn_read_file(resp.send_file, &n);
-        if (data && n <= MAX_MSG - 128) {
-            snprintf(head, sizeof(head), "200\n%s\n\n", resp.content_type ? resp.content_type : "application/octet-stream");
+        /* a file goes whole when it fits one message, else in the part that was asked for */
+        long size = cn_file_size(resp.send_file);
+        long from = resp.file_length ? resp.file_offset : 0;
+        long want = resp.file_length < 0 ? 0 : resp.file_length ? resp.file_length : size;
+        if (size < 0) {
+            snprintf(head, sizeof(head), "404\napplication/json\n\n");
             cn_buf_puts(&out, head);
-            cn_buf_put(&out, data, n);
-        } else {
+            cn_buf_puts(&out, "{\"ok\":false,\"error\":\"That file is not on the device any more.\"}");
+        } else if (want > CN_LINK_REPLY_MAX) {
             snprintf(head, sizeof(head), "413\napplication/json\n\n");
             cn_buf_puts(&out, head);
-            cn_buf_puts(&out, "{\"ok\":false,\"error\":\"too large to send over Bluetooth; use the offset and length parameters\"}");
+            cn_buf_puts(&out, too_big);
+        } else {
+            if (from > size) from = size;
+            if (want > size - from) want = size - from;
+            char *data = want > 0 ? malloc((size_t)want + 2 * CN_REDACT_MARGIN) : NULL, *at = data;
+            FILE *f = want > 0 ? fopen(resp.send_file, "rb") : NULL;
+            size_t got = 0;
+            if (f && data && resp.redact_vin) at = cn_file_window(f, from, (size_t)want, data, &got, l->e->vin);
+            else if (f && data && fseek(f, from, SEEK_SET) == 0) got = fread(data, 1, (size_t)want, f);
+            if (f) fclose(f);
+            if (resp.file_length) snprintf(head, sizeof(head), "200\n%s; total=%ld\n\n", resp.content_type ? resp.content_type : "application/octet-stream", size);
+            else snprintf(head, sizeof(head), "200\n%s\n\n", resp.content_type ? resp.content_type : "application/octet-stream");
+            cn_buf_puts(&out, head);
+            if (data) cn_buf_put(&out, at, got);
+            free(data);
         }
-        free(data);
+    } else if (resp.body.len > CN_LINK_REPLY_MAX) {
+        snprintf(head, sizeof(head), "413\napplication/json\n\n");
+        cn_buf_puts(&out, head);
+        cn_buf_puts(&out, too_big);
     } else {
-        snprintf(head, sizeof(head), "%d\n%s\n\n", resp.status, resp.content_type ? resp.content_type : "application/json");
+        /* a part of a bigger answer says how big the whole is, so the page can show how far along it is */
+        if (resp.total) snprintf(head, sizeof(head), "%d\n%s; total=%ld\n\n", resp.status, resp.content_type ? resp.content_type : "application/json", resp.total);
+        else snprintf(head, sizeof(head), "%d\n%s\n\n", resp.status, resp.content_type ? resp.content_type : "application/json");
         cn_buf_puts(&out, head);
         if (resp.body.p) cn_buf_put(&out, resp.body.p, resp.body.len);
     }

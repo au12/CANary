@@ -2,8 +2,11 @@
 
 Thank you for looking. The most useful contributions, in order:
 
-1. **Trying it on a car and reporting what happened.** Attach the file from
-   **Device > Advanced > What this car answers**. It names the model, not the car.
+1. **Testing your car and sending the report.** On the device, **Settings > Test this car for a
+   profile** (ignition on, engine off, about 20 minutes for the Standard test) finds what the car
+   answers. Attach the report to [a car report](https://github.com/au12/CANary/issues/new?template=car-report.md).
+   It names the model, not the car. If something went wrong, attach the **support bundle** from
+   **Settings > Help and support** too.
 2. **Vehicle profiles**: a new car, or corrections to an existing one. See
    [docs/profiles.md](docs/profiles.md).
 3. **Checks**: a new one, or better limits for an existing one, with where the numbers come
@@ -18,6 +21,15 @@ build-host/canary-tests
 python3 tools/gen_checks_doc.py
 ```
 
+For changes to the pages, run the browser check too (it needs Chrome and `npm i playwright-core`):
+
+```
+build-host/canary-sim --scenario worn --days 1 --port 8097 --state /tmp/simA &
+build-host/canary-sim --scenario worn --koeo 1 --speed 4 --port 8098 --state /tmp/simK &
+curl -X POST http://127.0.0.1:8098/api/wake
+node tools/ui-check.js
+```
+
 - The tests pass, and a new behaviour has a test.
 - `docs/checks.md` is regenerated if a profile's checks changed.
 - Changes to how checks are evaluated, to the log format or to the expression language come
@@ -28,9 +40,13 @@ python3 tools/gen_checks_doc.py
 
 ## Two rules that do not bend
 
-- **CANary only reads.** Nothing that clears codes, runs actuator tests, codes, adapts or
-  programs a control unit will be merged, in any form, including behind a setting.
-- **No data leaves the owner's network** except to the server they entered.
+- **CANary only reads.** Nothing that runs actuator tests, codes, adapts or programs a control
+  unit will be merged, in any form, including behind a setting. The one exception is clearing
+  trouble codes (OBD service 04), and only from the Glovebox phone app, with the engine off, after
+  a confirmation.
+- **No data leaves the owner's network** except to the server they entered, and a request to
+  GitHub for the newest release when they ask for it (or switch on the daily check). Nothing about
+  the car or the owner is sent with it.
 
 ## Licensing
 

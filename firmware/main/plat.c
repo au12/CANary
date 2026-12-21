@@ -271,5 +271,5 @@ void plat_fill(cn_platform *pf)
     *pf = (cn_platform){.mono_ms = p_mono, .wall_s = p_wall, .set_wall_s = p_set_wall, .rel_s = p_rel, .delay_ms = p_delay, .can_open = p_can_open,
                         .can_close = p_can_close, .can_send = p_can_send, .can_recv = p_can_recv, .vbat = p_vbat, .http = p_http,
                         .kv_load = p_kv_load, .kv_save = p_kv_save, .lock = p_lock, .unlock = p_unlock, .data_dir = p_data_dir,
-                        .storage_info = p_storage_info, .storage_kind = p_storage_kind, .random32 = p_random};
+                        .storage_info = p_storage_info, .storage_kind = p_storage_kind, .random32 = p_random, .api = fw_api};
 }

@@ -60,6 +60,7 @@ static void sync_task(void *arg)
         s_beat_sync = uptime_ms();
         net_poll();
         if (g_engine) cn_sync_step(g_engine);
+        if (g_engine) update_tick();
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
 }
@@ -332,6 +333,7 @@ void app_main(void)
 
     /* A freshly installed image is confirmed once it has got this far (matters with rollback-enabled bootloaders). */
     esp_ota_mark_app_valid_cancel_rollback();
+    update_init();
 
     web_start();
     ble_start();

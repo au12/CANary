@@ -10,7 +10,7 @@ Nothing about this is tested on a real car or phone yet.
 
 ## Pairing
 
-- The device's page shows a 6-digit code under **Device > Phone app**.
+- The device's page shows a 6-digit code under **Settings > Phone app**.
 - A phone signed in to Glovebox gets the code from Glovebox (the device sends it with every check-in
   over Wi-Fi), so after CANary has checked in once at home the phone pairs by itself.
 - **First-time setup:** while no phone is paired, and for 15 minutes after CANary starts, the first
@@ -37,7 +37,9 @@ uploaded). It prefers an MTU of 247.
 
 Each write or notification is one piece: a flags byte (bit 7 set on the first piece of a message)
 followed by up to MTU − 4 bytes. Pieces add up to a message: a kind byte, a 4-byte big-endian length,
-and the payload. Messages are at most 64 KB plus a little.
+and the payload. Messages are at most 64 KB plus a little. An API reply that would be bigger is
+refused with `413`; ask for it in parts instead (`?offset=N&length=M`, see
+[device-api.md](device-api.md#big-answers-in-parts)), which the device's pages do by themselves.
 
 | Kind | Direction | Payload |
 | --- | --- | --- |
@@ -60,3 +62,17 @@ and the engine off. It sends OBD service 04 to the functional address and nothin
 other control units stay. It is refused from the device's web page (403), without the confirmation
 (400) and with the engine running (409). The device log and the drive record it; the app adds a note
 to the vehicle's history in Glovebox with the codes it removed.
+
+## What the pages ask of the app
+
+Inside the Glovebox app, CANary's pages run in a web view. The app sets `window.CANARY_APP` and lists
+what else it does for them in `window.CANARY_APP_FEATURES`:
+
+| Feature | Call | Does |
+| --- | --- | --- |
+| `save` | `{kind: "save", name, mime, data}` (base64) | Saves a file: into Downloads on Android, through the share sheet on iPhone |
+| `open` | `{kind: "open", url}` | Opens an https link in the phone's browser |
+| `fetch` | `fetchStart {url}`, `fetchStatus {id}`, `fetchChunk {id, offset, length}`, `fetchDone {id}` | Downloads a release from GitHub (`api.github.com/repos/<owner>/<repo>/releases/latest` and files under `github.com/<owner>/<repo>/releases/download/`, nothing else) so the page can send it to a device that has no internet |
+
+On Android the call is `CanaryBridge.call(kind, json)`, answered with JSON; on iPhone it is
+`webkit.messageHandlers.canary.postMessage({kind, …})`, answered with an object.

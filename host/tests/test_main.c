@@ -522,6 +522,7 @@ static void rig_start(rig *r, const char *name, const simcar_cfg *cfg, int minut
         r->h->pf.kv_save(r->h, "config", cfgjson);
     }
     r->e = cn_engine_create(&r->h->pf, host_profile_loader, PROFILES, "canary-test01", "sim");
+    if (r->e) r->h->engine = r->e;
 }
 
 /* Run the engine until virtual time `until_s`; Wi-Fi is "home": up only while the car is parked. */
@@ -939,8 +940,12 @@ static void test_extras(void)
     r.e->wake_request = true; /* someone opened the device page */
     rig_run(&r, 60, false);
     CHECK(r.e->vs == CN_VS_KOEO);
-    CHECK(cn_discover_start(r.e, "nonesuch", 0x4400, 0x4420) != NULL);
-    CHECK(cn_discover_start(r.e, "engine", 0x4400, 0x4420) == NULL);
+    cn_addr ua;
+    char uname[48], uwhy[120];
+    CHECK(!cn_unit_lookup(r.e, "nonesuch", "", &ua, uname, sizeof(uname), uwhy, sizeof(uwhy)) && strstr(uwhy, "nonesuch"));
+    CHECK(cn_unit_lookup(r.e, "engine", "", &ua, uname, sizeof(uname), uwhy, sizeof(uwhy)) && ua.ea && ua.ta == 0x12 && strstr(uname, "Engine"));
+    CHECK(cn_discover_start(r.e, &ua, uname, 0x4420, 0x4400) != NULL); /* backwards */
+    CHECK(cn_discover_start(r.e, &ua, uname, 0x4400, 0x4420) == NULL);
     r.e->last_ui_ms = r.h->vt_ms;
     rig_run(&r, 200, false);
     CHECK(r.e->discover.done && !r.e->discover.stopped[0]);
@@ -1681,11 +1686,387 @@ static void test_power_loss(void)
     rig_stop(&r);
 }
 
+
+/* ───────────── testing a car for a profile ───────────── */
+
+static char *api_get(cn_engine *e, const char *path, const char *query, int *status, long *total)
+{
+    cn_api_req req = {.method = "GET", .path = path, .query = query};
+    cn_api_resp resp;
+    memset(&resp, 0, sizeof resp);
+    if (!cn_api_handle(e, &req, &resp)) {
+        *status = 404;
+        return NULL;
+    }
+    *status = resp.status;
+    if (total) *total = resp.total;
+    if (resp.send_file[0]) {
+        cn_buf_free(&resp.body);
+        size_t n = 0;
+        char *all = cn_read_file(resp.send_file, &n);
+        if (resp.file_length && all) {
+            long from = resp.file_offset < (long)n ? resp.file_offset : (long)n;
+            long len = resp.file_length < 0 ? 0 : (resp.file_length < (long)n - from ? resp.file_length : (long)n - from);
+            memmove(all, all + from, (size_t)len);
+            all[len] = 0;
+        }
+        if (all && resp.redact_vin) cn_redact_vin(all, strlen(all), e->vin);
+        return all;
+    }
+    return cn_buf_take(&resp.body);
+}
+
+static char *api_post(cn_engine *e, const char *path, const char *body, int *status)
+{
+    cn_api_req req = {.method = "POST", .path = path, .body = body, .body_len = body ? strlen(body) : 0};
+    cn_api_resp resp;
+    memset(&resp, 0, sizeof resp);
+    if (!cn_api_handle(e, &req, &resp)) {
+        *status = 404;
+        return NULL;
+    }
+    *status = resp.status;
+    return cn_buf_take(&resp.body);
+}
+
+/* The car with its ignition on and the engine off, for as long as a test takes. */
+static void rig_koeo(rig *r, const char *name, simcar_cfg *cfg)
+{
+    rig_start(r, name, cfg, 12, false);
+    simcar_seg koeo[] = {{15, -1, 0, false}, {20000, 0, 0, true}};
+    simcar_script(r->car, koeo, 2, false);
+    rig_run(r, 20, false);
+    r->e->wake_request = true; /* someone opened the page */
+    rig_run(r, 60, false);
+}
+
+static void test_vehicle_report(void)
+{
+    g_test = "vehicle report";
+    simcar_cfg cfg = {.stored_dtcs = "P0301", .mil = true};
+    rig r;
+    rig_koeo(&r, "report", &cfg);
+    CHECK(r.e->vs == CN_VS_KOEO);
+    int st = 0;
+    char *b = api_get(r.e, "/api/report", NULL, &st, NULL);
+    CHECK(st == 200 && b && strstr(b, "\"can_start\":true") && strstr(b, "\"running\":false"));
+    free(b);
+    /* the quick test: standard OBD-II, the units on the bus and what each says about itself */
+    b = api_post(r.e, "/api/report/start", "{\"plan\":\"quick\"}", &st);
+    CHECK(st == 200);
+    free(b);
+    b = api_post(r.e, "/api/report/start", "{\"plan\":\"quick\"}", &st);
+    CHECK(st == 409 && b && strstr(b, "already running"));
+    free(b);
+    CHECK(cn_report_blocked(r.e) != NULL);
+    for (int i = 0; i < 600 && r.e->report->running; i++) {
+        r.e->last_ui_ms = r.h->vt_ms;
+        rig_run(&r, r.h->vt_ms / 1000.0 + 5, false);
+    }
+    cn_report *rp = r.e->report;
+    CHECK(rp->done && rp->complete && !rp->stopped[0]);
+    /* every unit that answers, at its own reply address; the silent ones are not there */
+    static const uint32_t want[][2] = {{0x7E0, 0x7E8}, {0x7E1, 0x7E9}, {0x710, 0x77A}, {0x712, 0x77C}, {0x713, 0x77D}, {0x714, 0x77E}, {0x715, 0x77F}};
+    for (size_t k = 0; k < sizeof want / sizeof want[0]; k++) {
+        bool seen = false;
+        for (int i = 0; i < rp->nunits; i++)
+            if (rp->units[i].tx == want[k][0] && rp->units[i].rx == want[k][1]) seen = true;
+        CHECK(seen);
+    }
+    for (int i = 0; i < rp->nunits; i++) CHECK(rp->units[i].tx != 0x70E && rp->units[i].tx != 0x746);
+    CHECK(rp->nunits == 7);
+    long total = 0;
+    char *rep = api_get(r.e, "/api/report/file", NULL, &st, &total);
+    CHECK(st == 200 && rep && strstr(rep, "\"format\":\"canary-vehicle-report\""));
+    CHECK(rep && strstr(rep, "\"vin_model\":\"3VV2B7AX5JM\"") && !strstr(rep, "3VV2B7AX5JM012345"));
+    CHECK(rep && strstr(rep, "3VV2B7AX5JM******"));         /* the VIN, read back from the car, without its serial part */
+    CHECK(rep && strstr(rep, "\"text\":\"04L906056KF\""));     /* the engine's part number */
+    CHECK(rep && strstr(rep, "\"text\":\"EV_ECM20TFS0114L906259AH\"")); /* its ODX file */
+    CHECK(rep && strstr(rep, "\"text\":\"5NA920791B\""));      /* the cluster's */
+    CHECK(rep && !strstr(rep, "SN8833112211") && strstr(rep, "\"did\":\"F18C\",\"len\":12,\"left_out\""));
+    CHECK(rep && strstr(rep, "\"text\":\"SC1-ECM-20J1500 SC2-TCM-1B44\"")); /* calibration IDs (09 04) */
+    CHECK(rep && strstr(rep, "\"name\":\"Engine speed\"") && strstr(rep, "\"name\":\"Coolant temperature\""));
+    CHECK(rep && strstr(rep, "\"stored\":[\"P0301\"]"));
+    CHECK(rep && strstr(rep, "\"mid\":\"21\"") && strstr(rep, "Catalytic converter"));
+    CHECK(rep && strstr(rep, "\"profile_unit\":\"cluster\"") && strstr(rep, "\"not_found\":[{\"profile_unit\":\"bcm\""));
+    cJSON *doc = rep ? cJSON_Parse(rep) : NULL;
+    CHECK(doc != NULL); /* well-formed */
+    cJSON_Delete(doc);
+    free(rep);
+
+    /* the standard test also searches identifiers, the engine's likeliest range first; the answers are
+       the readings the profiles use */
+    b = api_post(r.e, "/api/report/start", "{\"plan\":\"standard\"}", &st);
+    CHECK(st == 200);
+    free(b);
+    rp->budget_ms = 150000; /* a few minutes of searching is enough here */
+    bool progressed = false;
+    for (int i = 0; i < 2000 && rp->running; i++) {
+        r.e->last_ui_ms = r.h->vt_ms;
+        rig_run(&r, r.h->vt_ms / 1000.0 + 5, false);
+        if (rp->running && rp->phase == 10 /* the search */) {
+            char *sb = api_get(r.e, "/api/report", NULL, &st, NULL);
+            if (sb && strstr(sb, "\"left_s\":") && strstr(sb, "Searching Engine")) progressed = true;
+            free(sb);
+        }
+    }
+    CHECK(progressed);
+    CHECK(rp->done && rp->complete && rp->ndids >= 20);
+    rep = api_get(r.e, "/api/report/file", NULL, &st, NULL);
+    CHECK(rep && strstr(rep, "\"did\":\"11BA\"") && strstr(rep, "\"did\":\"1047\"") && strstr(rep, "\"searched\":[\"1000-1FFF\""));
+    free(rep);
+
+    /* the page's control units: the profile's and any the report found */
+    b = api_get(r.e, "/api/units", NULL, &st, NULL);
+    CHECK(st == 200 && b && strstr(b, "\"id\":\"cluster\"") && strstr(b, "\"address\":\"714\"") && strstr(b, "\"raw_can\":true"));
+    free(b);
+
+    /* an engine start ends a test early; what it found is kept */
+    b = api_post(r.e, "/api/report/start", "{\"plan\":\"thorough\"}", &st);
+    CHECK(st == 200);
+    free(b);
+    rig_run(&r, r.h->vt_ms / 1000.0 + 20, false);
+    r.e->vs = CN_VS_RUN;
+    cn_report_step(r.e);
+    CHECK(!rp->running && rp->done && !rp->complete && strstr(rp->stopped, "engine was started"));
+    b = api_get(r.e, "/api/report", NULL, &st, NULL);
+    CHECK(b && strstr(b, "\"complete\":false") && strstr(b, "Switch the engine off"));
+    free(b);
+    rig_stop(&r);
+
+    /* finding where an unknown unit answers from, and asking it directly */
+    rig_koeo(&r, "report-any", &cfg);
+    uint8_t resp[64];
+    uint32_t from = 0;
+    cn_addr a = {.tx = 0x714};
+    uint8_t req[3] = {0x22, 0xF1, 0x87};
+    int n = cn_request_any(r.e, &a, req, 3, resp, sizeof resp, 200, &from);
+    CHECK(n == 14 && from == 0x77E && !memcmp(resp + 3, "5NA920791B", 10));
+    uint8_t vreq[3] = {0x22, 0xF1, 0x90}; /* a reply over several frames */
+    n = cn_request_any(r.e, &a, vreq, 3, resp, sizeof resp, 200, &from);
+    CHECK(n == 20 && from == 0x77E && !memcmp(resp + 3, "3VV2B7AX5JM012345", 17));
+    a.tx = 0x70E; /* silent */
+    CHECK(cn_request_any(r.e, &a, vreq, 3, resp, sizeof resp, 100, &from) == CN_ERR_TIMEOUT && from == 0);
+    uint8_t clr[1] = {0x04}; /* never a write */
+    CHECK(cn_request_any(r.e, &a, clr, 1, resp, sizeof resp, 100, &from) == CN_ERR_DENIED);
+    /* a search of a unit whose reply address nobody gave */
+    cn_addr ua;
+    char uname[48], uwhy[120];
+    CHECK(cn_unit_lookup(r.e, "7E0", "", &ua, uname, sizeof uname, uwhy, sizeof uwhy) && ua.rx == 0x7E8 && strstr(uname, "Engine"));
+    CHECK(cn_unit_lookup(r.e, "714/77e", "", &ua, uname, sizeof uname, uwhy, sizeof uwhy) && ua.tx == 0x714 && ua.rx == 0x77E);
+    CHECK(cn_unit_lookup(r.e, "cluster", "", &ua, uname, sizeof uname, uwhy, sizeof uwhy) && ua.rx == 0x77E && strstr(uname, "cluster"));
+    CHECK(cn_unit_lookup(r.e, "18DA10F1", "", &ua, uname, sizeof uname, uwhy, sizeof uwhy) && ua.ext && ua.rx == 0x18DAF110u);
+    CHECK(!cn_unit_lookup(r.e, "7G0", "", &ua, uname, sizeof uname, uwhy, sizeof uwhy) && strstr(uwhy, "7G0"));
+    simcar_cfg gen = {.stored_dtcs = ""};
+    rig_stop(&r);
+    gen.vin = "1HGCM82633A004352"; /* a car without a profile: its units are known by address only */
+    rig_koeo(&r, "report-gen", &gen);
+    CHECK(!strcmp(r.e->profile->id, "generic-obd2"));
+    CHECK(cn_unit_lookup(r.e, "714", "", &ua, uname, sizeof uname, uwhy, sizeof uwhy) && ua.rx == 0);
+    CHECK(cn_discover_start(r.e, &ua, uname, 0x2200, 0x2210) == NULL);
+    for (int i = 0; i < 100 && r.e->discover.running; i++) {
+        r.e->last_ui_ms = r.h->vt_ms;
+        rig_run(&r, r.h->vt_ms / 1000.0 + 2, false);
+    }
+    CHECK(r.e->discover.done && r.e->discover.addr.rx == 0x77E && r.e->discover.nfound == 1 && r.e->discover.found[0].did == 0x2203);
+    CHECK(strstr(r.e->discover.unit, "answers from 77E") != NULL);
+    rig_stop(&r);
+}
+
+/* ───────────── big answers in parts, and files to send with a problem ───────────── */
+
+static void test_parts_and_support(void)
+{
+    g_test = "answers in parts, support files";
+    simcar_cfg cfg = {.stored_dtcs = "P0301", .mil = true};
+    rig r;
+    rig_start(&r, "parts", &cfg, 12, true);
+    cn_strlcpy(r.e->cfg.wifi[0].ssid, "Underkofler-5G", sizeof r.e->cfg.wifi[0].ssid);
+    r.e->cfg.nwifi = 1;
+    rig_run(&r, 15 * 60, true); /* a drive, and its upload */
+    cn_net_status st = {.connected = true};
+    cn_strlcpy(st.ssid, "Underkofler-5G", sizeof st.ssid);
+    cn_strlcpy(st.ip, "10.0.10.50", sizeof st.ip);
+    cn_net_update(r.e, &st);
+    int status = 0;
+    long total = 0;
+    /* the support table is bigger than one Bluetooth message: asked for in parts, the parts fit together */
+    char *whole = api_get(r.e, "/api/support", NULL, &status, NULL);
+    CHECK(whole && strlen(whole) > CN_API_PART);
+    cn_buf joined;
+    cn_buf_init(&joined);
+    for (long off = 0;; off += CN_API_PART) {
+        char q[64];
+        snprintf(q, sizeof q, "offset=%ld&length=%d", off, CN_API_PART);
+        char *part = api_get(r.e, "/api/support", q, &status, &total);
+        CHECK(status == 200 && part);
+        size_t n = part ? strlen(part) : 0;
+        cn_buf_put(&joined, part ? part : "", n);
+        free(part);
+        if (n < CN_API_PART) break;
+    }
+    CHECK(whole && joined.p && total == (long)strlen(whole) && !strcmp(joined.p, whole));
+    cn_buf_free(&joined);
+    free(whole);
+    /* a later part comes from the copy made for the first, even after the readings changed */
+    char *p0 = api_get(r.e, "/api/signals", "offset=0&length=1000", &status, &total);
+    rig_run(&r, 15 * 60 + 30, true);
+    char *p1 = api_get(r.e, "/api/signals", "offset=1000&length=1000", &status, NULL);
+    CHECK(p0 && p1 && strlen(p0) == 1000 && strlen(p1) == 1000 && total > 2000);
+    CHECK(r.e->part_body && !memcmp(r.e->part_body + 1000, p1, 1000));
+    free(p0);
+    free(p1);
+    /* what the car reports, without everything the profile knows */
+    char *all = api_get(r.e, "/api/signals", NULL, &status, NULL), *avail = api_get(r.e, "/api/signals", "available=1", &status, NULL);
+    CHECK(all && avail && strlen(avail) < strlen(all) && !strstr(avail, "\"available\":false"));
+    free(all);
+    free(avail);
+
+    /* the device log, as a person shares it: no VIN serial, no network name, no server */
+    char *log = api_get(r.e, "/api/support/log", NULL, &status, NULL);
+    CHECK(status == 200 && log && strstr(log, "Trip ") && !strstr(log, "3VV2B7AX5JM012345") && strstr(log, "3VV2B7AX5JM******"));
+    CHECK(log && !strstr(log, "Underkofler-5G") && strstr(log, "Wi-Fi connected to [network]") && !strstr(log, "gb.test"));
+    free(log);
+    char *dbg = api_get(r.e, "/api/support/debug", NULL, &status, NULL);
+    CHECK(status == 200 && dbg && strstr(dbg, "\"kind\":\"canary-debug\"") && strstr(dbg, "\"glovebox_set\":true") && strstr(dbg, "\"reset_reason\":\"power on\""));
+    CHECK(dbg && !strstr(dbg, "secret") && !strstr(dbg, "gb.test") && !strstr(dbg, "Underkofler") && !strstr(dbg, "10.0.10.50") && !strstr(dbg, "012345"));
+    cJSON *d = dbg ? cJSON_Parse(dbg) : NULL;
+    CHECK(d != NULL);
+    cJSON_Delete(d);
+    free(dbg);
+    char *snap = api_get(r.e, "/api/support/snapshot", NULL, &status, NULL);
+    CHECK(status == 200 && snap && strstr(snap, "\"kind\":\"canary-snapshot\"") && strstr(snap, "\"findings\":{") && strstr(snap, "\"readings\":{"));
+    d = snap ? cJSON_Parse(snap) : NULL;
+    CHECK(d != NULL);
+    cJSON_Delete(d);
+    free(snap);
+    char *bundle = api_get(r.e, "/api/support/bundle", NULL, &status, NULL);
+    d = bundle ? cJSON_Parse(bundle) : NULL;
+    CHECK(d && cJSON_IsObject(cJSON_GetObjectItem(d, "debug")) && cJSON_IsArray(cJSON_GetObjectItem(d, "log")));
+    CHECK(bundle && !strstr(bundle, "Underkofler") && !strstr(bundle, "3VV2B7AX5JM012345"));
+    cJSON_Delete(d);
+    free(bundle);
+    /* a drive's recording names only the model */
+    char id[40];
+    cn_strlcpy(id, r.e->trips[0].id, sizeof id);
+    char path[80];
+    snprintf(path, sizeof path, "/api/trips/%s/log", id);
+    char *rec = api_get(r.e, path, NULL, &status, NULL);
+    CHECK(status == 200 && rec && strstr(rec, "#vin 3VV2B7AX5JM******") && !strstr(rec, "012345"));
+    free(rec);
+    char *rec_part = api_get(r.e, path, "offset=0&length=200", &status, &total);
+    CHECK(rec_part && strlen(rec_part) == 200 && total > 200 && !strstr(rec_part, "012345"));
+    free(rec_part);
+
+    /* over the phone link: a part of a file, said how big the whole is; too big without parts is refused plainly */
+    static fake_phone ph;
+    memset(&ph, 0, sizeof ph);
+    cn_link l;
+    cn_link_init(&l, r.e, phone_rx, &ph);
+    ph.l = &l;
+    cn_link_connected(&l, 247);
+    char pair[80];
+    snprintf(pair, sizeof pair, "code %s\nabcdefabcdefabcdef12", r.e->link_code);
+    phone_send(&l, 'P', pair, strlen(pair));
+    CHECK(l.authed);
+    phone_send(&l, 'A', "GET\n/api/support\n\n\n", 20);
+    CHECK(ph.kind == 'a' && !strncmp((char *)ph.buf + 5, "413\n", 4) && strstr((char *)ph.buf + 5, "in parts"));
+    phone_send(&l, 'A', "GET\n/api/support\noffset=0&length=49152\n\n", 40);
+    CHECK(ph.kind == 'a' && !strncmp((char *)ph.buf + 5, "200\napplication/json; total=", 28) && ph.want == 49152 + strlen("200\napplication/json; total=") + 7);
+    char lq[200];
+    int lql = snprintf(lq, sizeof lq, "GET\n%s\noffset=0&length=100\n\n", path);
+    phone_send(&l, 'A', lq, (size_t)lql);
+    CHECK(ph.kind == 'a' && !strncmp((char *)ph.buf + 5, "200\ntext/plain; total=", 22) && strstr((char *)ph.buf + 5, "#CNL 1"));
+    /* the platform's own routes answer over the link too */
+    phone_send(&l, 'A', "GET\n/api/system\n\n\n", 19);
+    CHECK(ph.kind == 'a' && !strncmp((char *)ph.buf + 5, "200\n", 4) && strstr((char *)ph.buf + 5, "\"reset_reason\""));
+    phone_send(&l, 'A', "GET\n/api/update\n\n\n", 19);
+    CHECK(ph.kind == 'a' && strstr((char *)ph.buf + 5, "\"current\":\"" CN_FW_VERSION "\""));
+    phone_send(&l, 'A', "GET\n/api/nonesuch\n\n\n", 21);
+    CHECK(ph.kind == 'a' && !strncmp((char *)ph.buf + 5, "404\n", 4) && strstr((char *)ph.buf + 5, "older than the app"));
+    cn_link_free(&l);
+
+    /* VIN masking on its own */
+    char t1[] = "#vin 3VV2B7AX5JM012345\nVIN WAUZZZ8V5KA123456 and 20261221T074211Z-a550 ABCDEFGHJKLMNPRSTUV";
+    cn_redact_vin(t1, strlen(t1), "3VV2B7AX5JM012345");
+    CHECK(strstr(t1, "#vin 3VV2B7AX5JM******") && strstr(t1, "WAUZZZ8V5KA******") && strstr(t1, "20261221T074211Z-a550") && strstr(t1, "ABCDEFGHJKLMNPRSTUV"));
+
+    /* ...and in a file read in windows: the VIN at the end (a drive's summary line) and across a window's edge */
+    char wpath[300];
+    snprintf(wpath, sizeof(wpath), "%s/window.txt", r.dir);
+    FILE *wf = fopen(wpath, "wb");
+    for (int i = 0; i < 300; i++) fprintf(wf, "%d 7 %d\n", i * 20, i % 50);
+    long edge = ftell(wf);
+    fputs("!651710 end {\"vin\":\"3VV2B7AX5JM012345\",\"profile\":\"vw\"}\n", wf);
+    fclose(wf);
+    wf = fopen(wpath, "rb");
+    char wbuf[64 + 2 * CN_REDACT_MARGIN], wtext[8192];
+    size_t wgot, wall = 0;
+    for (long at = 0;; at += 64) { /* 64-byte windows: one of them cuts the VIN in two */
+        char *w = cn_file_window(wf, at, 64, wbuf, &wgot, "3VV2B7AX5JM012345");
+        if (!wgot) break;
+        memcpy(wtext + wall, w, wgot);
+        wall += wgot;
+    }
+    wtext[wall] = 0;
+    fclose(wf);
+    CHECK(wall == (size_t)edge + strlen("!651710 end {\"vin\":\"3VV2B7AX5JM012345\",\"profile\":\"vw\"}\n"));
+    CHECK(!strstr(wtext, "3VV2B7AX5JM012345") && strstr(wtext, "\"vin\":\"3VV2B7AX5JM******\"") && strstr(wtext, "0 7 0\n20 7 1\n"));
+    rig_stop(&r);
+}
+
+/* ───────────── firmware updates ───────────── */
+
+static void test_updates(void)
+{
+    g_test = "firmware updates";
+    CHECK(cn_version_cmp("0.7.0", "0.6.0") > 0);
+    CHECK(cn_version_cmp("0.10.0", "0.9.9") > 0);
+    CHECK(cn_version_cmp("v1.0.0", "1.0.0") == 0);
+    CHECK(cn_version_cmp("0.7.0-rc1", "0.7.0") < 0);
+    CHECK(cn_version_cmp("0.7.0", "0.7.0-rc2") > 0);
+    CHECK(cn_version_cmp("0.7.0-rc2", "0.7.0-rc1") > 0);
+    CHECK(cn_version_cmp("0.6.9", "0.7") < 0);
+    const char *json =
+        "{\"tag_name\":\"v0.7.1\",\"name\":\"CANary 0.7.1\",\"html_url\":\"https://github.com/au12/CANary/releases/tag/v0.7.1\","
+        "\"published_at\":\"2026-12-22T15:00:00Z\",\"prerelease\":false,\"body\":\"Notes\\n\\n### Fixed\\n- **A thing.** Fixed.\","
+        "\"assets\":[{\"name\":\"canary-wican-pro-0.7.1-usb.bin\",\"size\":3000000,\"browser_download_url\":\"https://github.com/au12/CANary/releases/download/v0.7.1/canary-wican-pro-0.7.1-usb.bin\"},"
+        "{\"name\":\"canary-wican-pro-0.7.1.bin\",\"size\":1884160,\"browser_download_url\":\"https://github.com/au12/CANary/releases/download/v0.7.1/canary-wican-pro-0.7.1.bin\"},"
+        "{\"name\":\"SHA256SUMS\",\"size\":200,\"browser_download_url\":\"https://github.com/au12/CANary/releases/download/v0.7.1/SHA256SUMS\"}]}";
+    cn_release rel;
+    char why[160];
+    CHECK(cn_release_parse(json, "canary-wican-pro-", &rel, why, sizeof why));
+    CHECK(!strcmp(rel.version, "0.7.1") && rel.asset_size == 1884160 && strstr(rel.asset_url, "/canary-wican-pro-0.7.1.bin") && strstr(rel.sums_url, "SHA256SUMS"));
+    CHECK(rel.notes && strstr(rel.notes, "### Fixed") && !strcmp(rel.published, "2026-12-22T15:00:00Z") && strstr(rel.page_url, "tag/v0.7.1"));
+    free(rel.notes);
+    CHECK(!cn_release_parse("{\"tag_name\":\"v0.7.1\",\"assets\":[]}", "canary-wican-pro-", &rel, why, sizeof why) && strstr(why, "no firmware file"));
+    free(rel.notes);
+    CHECK(!cn_release_parse("{\"tag_name\":\"nightly\"}", "canary-wican-pro-", &rel, why, sizeof why) && strstr(why, "nightly"));
+    free(rel.notes);
+    CHECK(!cn_release_parse("<html>", "canary-wican-pro-", &rel, why, sizeof why));
+    free(rel.notes);
+    const char *sums = "1111111111111111111111111111111111111111111111111111111111111111  canary-wican-pro-0.7.1-usb.bin\n"
+                       "ABCDEF0123456789abcdef0123456789ABCDEF0123456789abcdef0123456789 *canary-wican-pro-0.7.1.bin\r\n";
+    char hex[65];
+    CHECK(cn_sums_find(sums, "canary-wican-pro-0.7.1.bin", hex) && !strcmp(hex, "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"));
+    CHECK(cn_sums_find(sums, "canary-wican-pro-0.7.1-usb.bin", hex) && hex[0] == '1');
+    CHECK(!cn_sums_find(sums, "canary-wican-pro-0.7.bin", hex));
+    /* the setting round-trips, off unless switched on */
+    cn_config c;
+    cn_config_defaults(&c);
+    CHECK(!c.update_check);
+    CHECK(cn_config_from_json(&c, "{\"update_check\":true}") && c.update_check);
+    char *js = cn_config_to_json(&c, true);
+    CHECK(js && strstr(js, "\"update_check\":true"));
+    free(js);
+}
+
 int main(void)
 {
     static void (*const tests[])(void) = {test_util, test_bits_and_dtcs, test_expr, test_profiles, test_monitor_math,
                                           test_healthy_drive, test_faulty_drive, test_generic_car, test_bmw, test_extras, test_adapter_requests, test_link, test_clock_and_errors,
-                                          test_real_car_lessons, test_ea888_more, test_power_loss};
+                                          test_real_car_lessons, test_ea888_more, test_power_loss, test_vehicle_report,
+                                          test_parts_and_support, test_updates};
     FILE *quiet = freopen("/dev/null", "w", stderr); /* engine log chatter */
     (void)quiet;
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {

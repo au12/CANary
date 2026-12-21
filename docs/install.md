@@ -10,7 +10,7 @@ goes back on the same way. Settings of the two do not touch each other.
   powered over USB-C alone.
 - **A microSD card** (optional, recommended) in the device's slot, formatted FAT32. A card
   formatted exFAT (most cards larger than 32 GB come that way) is not readable until it has been
-  formatted once from **Device > Storage**. Without a card CANary keeps drives in its own 6 MB of
+  formatted once from **Settings > Storage**. Without a card CANary keeps drives in its own 6 MB of
   flash, a few hours of driving, and removes each one as soon as Glovebox has it.
 - **The firmware file** `canary-wican-pro-<version>.bin` from the
   [releases page](https://github.com/au12/CANary/releases).
@@ -47,20 +47,20 @@ A second phone needs CANary's code: Glovebox hands it to the app once CANary has
 1. Join the Wi-Fi network `CANary-XXXX` (the last four characters differ per device). The
    password is `canary-setup`.
 2. A phone usually opens the page by itself. Otherwise go to `http://192.168.4.1`.
-3. Open **Device**:
+3. Open **Settings**:
    - **Wi-Fi.** Add your home network, or pick it from **Show networks in range**. You can add
      several; CANary joins whichever is in range, strongest first.
    - **Glovebox.** Optional. Enter the three values from the vehicle's CANary page in Glovebox.
    - **Vehicle.** Leave the profile on automatic. With the ignition on, CANary reads the VIN and
      picks the best match; this page shows which one it chose.
-   - **System > Password for this page.** Optional. Anyone on the same network can open the
+   - **Name and password.** Optional. Anyone on the same network can open the
      page unless you set one.
 4. Start the engine. The **Health** page fills in as the checks gather what they need. Some
    need a warm engine or a stretch of hard acceleration, so the first verdicts take a drive or
    two.
 
 Once it is on your home network, the page is at `http://canary.local`, or at the address your
-router gave it (shown under **Device > Wi-Fi**).
+router gave it (shown under **Settings > Wi-Fi**).
 
 ## The button and the light
 
@@ -81,15 +81,23 @@ router gave it (shown under **Device > Wi-Fi**).
 
 ## Updating
 
-Download the new `canary-wican-pro-<version>.bin`, open **Device > System** and upload it. The
-device ends the current drive's recording, installs the file to the spare slot and restarts.
-Settings and recorded drives are kept.
+Open **Settings > Update CANary**. The page asks GitHub for the newest release when you open it, and
+**Install** does the rest: CANary downloads the release, checks it against the release's checksums,
+installs it to the spare slot and restarts into it. The car has to be parked. Settings and recorded
+drives are kept.
+
+- **No internet where the car is?** Open the same page in the Glovebox app: the phone downloads the
+  release and sends it to CANary over Bluetooth.
+- **Look for updates by itself** (off unless you switch it on) checks once a day while CANary is on
+  Wi-Fi. It only asks GitHub for the newest version.
+- **A file of your own.** Under **Install a file**, choose `canary-wican-pro-<version>.bin` (not the
+  `-usb.bin` one) and install it.
 
 ## Going back to the stock firmware
 
 Download MeatPi's firmware for the WiCAN Pro from the
 [wican-fw releases](https://github.com/meatpiHQ/wican-fw/releases) and unzip it. Upload the
-file named `wican-fw_obd_pro_v…p.bin` under **Device > System**, exactly like an update. The
+file named `wican-fw_obd_pro_v…p.bin` under **Settings > Update CANary > Install a file**. The
 device restarts into the stock firmware with the settings it had before.
 
 ## Recovery mode
@@ -127,7 +135,7 @@ networks, Glovebox connection and page password are gone, as after holding the b
 seconds, and you go through **First setup** again. Recorded drives on the SD card are kept.
 
 It also puts CANary in the first firmware slot, which is usually where the stock firmware was.
-To go back to stock afterwards, upload MeatPi's file under **Device > System** as described above.
+To go back to stock afterwards, install MeatPi's file under **Settings > Update CANary > Install a file** as described above.
 Erasing the whole flash first removes everything, including the stock firmware's own storage.
 
 ## If something is not right
@@ -136,15 +144,16 @@ Erasing the whole flash first removes everything, including the stock firmware's
 | --- | --- |
 | No `CANary-XXXX` network | It is only on while no known network is in range. Press the button once to turn it on for 15 minutes. |
 | "Looking for the car" that never ends | Turn the ignition on. CANary only talks when the car answers, and tries 500 and 250 kbit/s with both identifier lengths. A car without CAN on its OBD-II port cannot be read. |
-| "No SD card found" | Reseat the card. A card formatted exFAT has to be formatted once under **Device > Storage**. |
+| "No SD card found" | Reseat the card. A card formatted exFAT has to be formatted once under **Settings > Storage**. |
 | Glovebox: "the server asked for a login" | The server has a login and the API key is missing or wrong. Create a new one on the vehicle's CANary page in Glovebox. |
 | Glovebox: "server not reachable" | The address must be reachable from the car's parking spot over Wi-Fi. Use the server's address on your network, not `localhost`. |
 | Glovebox: "the server moved to https" | A reverse proxy redirects to https. Enter the address with `https://`. The certificate must be one a browser would accept without a warning. |
-| A reading or a check says "not available" | The car does not report it. **Device > Advanced** lists every request and how the car answered. |
-| Drive times are wrong | The clock and the time zone are set from Glovebox, from the network, or from your browser the first time you open the page. **Device > System** shows what the device thinks the time is. |
-| The device seems stuck | **Device > System > Restart CANary**, or unplug it for a few seconds. |
+| A reading or a check says "not available" | The car does not report it. **Settings > Tools for profile makers > What this car answers** lists every request and how the car answered. |
+| Drive times are wrong | The clock and the time zone are set from Glovebox, from the network, or from your browser the first time you open the page. **Settings > About this CANary** shows what the device thinks the time is. |
+| The device seems stuck | **Settings > About this CANary > Restart**, or unplug it for a few seconds. |
 
-The **Device > Activity** list says what CANary has been doing in plain words. Under
-**Device > Advanced**, **What this car answers** lists every request and the car's reply, and
-downloads as a file to attach to a bug report. It names the model (the first eleven
-characters of the VIN) but not the car's serial number.
+**Settings > Activity** says what CANary has been doing in plain words. **Settings > Help and
+support** has the files to attach to a bug report: the **support bundle** first (debug info, a
+snapshot of every reading and the device log in one file), and each part on its own, plus recent
+drive recordings. They name the model (the first eleven characters of the VIN), never the car's
+serial number, Wi-Fi names, addresses or keys.

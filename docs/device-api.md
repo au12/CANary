@@ -27,10 +27,30 @@ Values are in the profile's units (metric), whatever the page is set to show.
 | `GET /api/config` | Settings (passwords and keys are never returned, only whether they are set) and the list of profiles |
 | `GET /api/profile` | The vehicle profile in use, with inheritance resolved |
 | `GET /api/events` | The activity list |
-| `GET /api/devicelog` | The full activity log from the SD card, as text |
+| `GET /api/devicelog` | The activity log, as text, with network names, the Glovebox address and the VIN's serial part replaced |
 | `GET /api/support` | Every request in the profile and how the car has answered it |
+| `GET /api/support/debug` | Debug info as one JSON file: firmware, hardware, memory, storage, which settings are set (never their values), the car's state and bus, which units answer, the profile's requests, recent events |
+| `GET /api/support/snapshot` | Everything at this moment: status, findings, codes, every reading the car reports with its lowest, highest and average since the engine started, self-tests |
+| `GET /api/support/log` | The device log as a file (`device.log.1` then `device.log`), cleaned as `/api/devicelog` |
+| `GET /api/support/bundle` | Debug info, the snapshot and the newest 3,000 lines of the log in one file: what to attach to a problem report |
+| `GET /api/units` | The control units CANary knows on this car: from the profile and from the last vehicle report. `id`, `name`, `address`, `reply`, `from`. |
+| `GET /api/report` | How "Test this car for a profile" is going, or the last report: `running`, `done`, `can_start`, `why_not`, `progress`, `left_s`, `doing`, counts and the units found |
+| `GET /api/report/file` | The last vehicle report. Its format is in [vehicle-report.md](vehicle-report.md). |
+| `GET /api/update` | The firmware version, the newest release on GitHub when last checked, and how an update is going (`state`: `idle`, `checking`, `downloading`, `receiving`, `restarting` or `failed`) |
 | `GET /api/system` | Firmware, board, memory, SD card |
 | `GET /api/wifi/scan` | Networks in range |
+
+Everything a person might send someone (the support files, drive recordings, the vehicle report)
+leaves out passwords, keys, Wi-Fi names, addresses and the VIN's serial part (its last six
+characters). A file download names itself with `Content-Disposition`.
+
+### Big answers in parts
+
+Any `GET` takes `?offset=N&length=M` and answers only those bytes of the whole, with the whole's size
+in the `X-Canary-Total` header (and `; total=N` on the content type over the phone link). Answers that
+are made on request, such as `/api/support/bundle`, are kept for two minutes so the parts fit
+together. The phone link carries at most 64 KB a message, so the pages fetch anything bigger in
+48 KB parts.
 
 ### `GET /api/status`
 
@@ -103,7 +123,12 @@ lower limit (the same monitor, unit and value); such a pair is judged against th
 | `POST /api/reboot` | Restarts |
 | `POST /api/storage/format` | Erases the SD card. Refused while a drive is being recorded. |
 | `POST /api/ota` | Installs a firmware image sent as the raw request body, then restarts |
-| `POST /api/diag/request` | Sends one read request to a control unit: `{"tx": "7E0", "data": "22 F1 90"}`, optionally `"rx"`. Only read services are accepted; anything else is answered with status 403. |
+| `POST /api/diag/request` | Sends one read request to a control unit and returns its reply: `{"unit": "engine", "data": "22F190"}`, where `unit` is a unit of `/api/units`, an address (`"7E0"`, `"714/77E"`, `"18DA10F1"`) or, as before, `"tx"` and optionally `"rx"`. Without a reply address the first answer from any diagnostic address (600 to 7FF) is taken and named in `from`. Only read services (01, 02, 03, 06, 07, 09, 0A, 19, 22) are sent; anything else is refused with status 403. A refusal by the unit comes back as its code and what it means. |
+| `POST /api/report/start` | Starts "Test this car for a profile": `{"plan": "quick"}`, `"standard"`, `"thorough"` or `"everything"`. Only with the ignition on, the engine off and the battery at 12 V or more (`409` with the reason otherwise). |
+| `POST /api/report/stop` | Stops it and keeps what it found |
+| `POST /api/update/check` | Asks GitHub for the newest release now (needs Wi-Fi with internet) |
+| `POST /api/update/install` | Downloads the newest release, checks it against the release's `SHA256SUMS` and installs it, then restarts. Only with the car parked. |
+| `POST /api/update/begin`, `/chunk?offset=N`, `/finish`, `/abort` | An update sent by the phone app, for a device without internet: `begin` takes `{"size", "sha256", "version"}` and answers the piece size; each `chunk` is that many bytes in base64; `finish` checks the SHA-256 and that it is CANary firmware, then restarts into it. |
 | `GET /api/link` | The Bluetooth pairing code (`code`), how many phones are paired (`phones`), and whether the first phone can still pair without the code (`open_setup`). See [phone-link.md](phone-link.md). |
 | `POST /api/link/new-code` | Makes a new pairing code and forgets every paired phone. Not accepted over the Bluetooth link itself. |
 | `POST /api/mark` | "Mark this moment": `{"note": "..."}` (optional) puts a marker in the drive being recorded, shown on its charts in Glovebox. `409` when no drive is being recorded. |
@@ -129,11 +154,15 @@ and `odometer_offset` apply only to a plain LubeLogger server.
 
 ### Finding what a control unit answers
 
-`POST /api/discover` with `{"ecu": "engine", "from": "F100", "to": "F1FF"}` asks one control unit of
-the profile for every service 22 identifier in the range, at most 4096 at a time, and only with the
-ignition on and the engine off (the reply is `409` otherwise). `GET /api/discover` then reports
-`running`, `progress`, `at` and `found` (identifier, length and the reply's first 24 bytes in hex).
-It reads only, like everything else.
+`POST /api/discover` with `{"unit": "engine", "from": "F100", "to": "F1FF"}` asks one control unit
+for every service 22 identifier in the range, at most 4096 at a time, and only with the ignition on
+and the engine off (the reply is `409` otherwise). `unit` takes the same forms as for
+`/api/diag/request` (`"ecu"` still works). `GET /api/discover` then reports `running`, `progress`,
+`at`, `unit`, `found` (identifier, length and the reply's first 24 bytes in hex), and how many were
+`refused` and `no_answer`. It reads only, like everything else.
+
+For a whole car at once, use "Test this car for a profile" (`/api/report`), which searches every
+unit it finds.
 
 ## Example: the odometer in Home Assistant
 

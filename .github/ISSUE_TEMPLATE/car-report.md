@@ -7,7 +7,7 @@ labels: car report
 
 **The car** (year, make, model, engine):
 
-**CANary version** (bottom of the menu on the device's page):
+**CANary version** (Settings > About this CANary):
 
 **What worked:**
 
@@ -15,5 +15,11 @@ labels: car report
 
 **Readings that looked wrong,** and what a scan tool or the instrument cluster showed instead:
 
-Please attach the file from **Device > Advanced > What this car answers > Download it as a
-file**. It names the model (the first eleven characters of the VIN), not the individual car.
+Please attach:
+
+- **The vehicle report:** Settings > Test this car for a profile, the Standard test, then
+  **Download the report**. It needs the ignition on and the engine off.
+- If something went wrong, the **support bundle** from Settings > Help and support.
+
+Both name the model (the first eleven characters of the VIN), never the individual car, and leave
+out network names, addresses and keys.

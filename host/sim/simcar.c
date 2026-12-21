@@ -660,9 +660,24 @@ static int obd_pid(simcar *c, uint8_t pid, uint8_t *o)
 static int knock_raw(double deg) { return (int)lround((deg + 48) / 0.375); }
 
 /* Engine DIDs this particular car answers. Others get "request out of range". */
+/* Identification as a Volkswagen engine computer gives it: text identifiers, padded with spaces. */
+static int text_did(uint8_t *o, const char *t)
+{
+    size_t n = strlen(t);
+    memcpy(o, t, n);
+    return (int)n;
+}
+
 static int engine_did(simcar *c, uint16_t did, uint8_t *o)
 {
     switch (did) {
+    case 0xF187: return text_did(o, "04L906056KF ");
+    case 0xF189: return text_did(o, "0003");
+    case 0xF18C: return text_did(o, "SN8833112211");   /* this unit's serial number: a report leaves it out */
+    case 0xF190: return text_did(o, c->cfg.vin);
+    case 0xF191: return text_did(o, "04L907309B ");
+    case 0xF197: return text_did(o, "R4 2.0l TFSI");
+    case 0xF19E: return text_did(o, "EV_ECM20TFS0114L906259AH");
     case 0x2029: return u16(o, c->boost_target / 0.008);
     case 0x202A: return u16(o, c->boost_actual / 0.008);
     case 0x16EE: return u16(o, c->wastegate / 0.0122068184);
@@ -825,6 +840,28 @@ static void engine_request(simcar *c, const uint8_t *req, int len, bool function
             out[2] = 0x01;
             memcpy(out + 3, c->cfg.vin, 17);
             respond(c, resp_id, fc_id, ext, out, 20);
+        } else if (len >= 2 && req[1] == 0x00) {
+            uint8_t o[6] = {0x49, 0x00, 0x54, 0x40, 0x00, 0x00}; /* 02, 04, 06, 0A */
+            respond(c, resp_id, fc_id, ext, o, 6);
+        } else if (len >= 2 && req[1] == 0x04) {
+            static const char cal[] = "SC1-ECM-20J1500\0SC2-TCM-1B44\0\0\0\0";
+            out[0] = 0x49;
+            out[1] = 0x04;
+            out[2] = 0x02;
+            memcpy(out + 3, cal, 32);
+            respond(c, resp_id, fc_id, ext, out, 35);
+        } else if (len >= 2 && req[1] == 0x06) {
+            uint8_t o[7] = {0x49, 0x06, 0x01, 0x1A, 0x2B, 0x3C, 0x4D};
+            respond(c, resp_id, fc_id, ext, o, 7);
+        } else if (len >= 2 && req[1] == 0x0A) {
+            static const char name[20] = "ECM\0-EngineControl";
+            out[0] = 0x49;
+            out[1] = 0x0A;
+            out[2] = 0x01;
+            memcpy(out + 3, name, 20);
+            respond(c, resp_id, fc_id, ext, out, 23);
+        } else if (!functional) {
+            negative(c, resp_id, ext, 0x09, 0x12);
         }
         return;
     case 0x22: {
@@ -882,6 +919,13 @@ static void module_request(simcar *c, uint32_t tx, const uint8_t *req, int len)
         out[1] = req[1];
         out[2] = req[2];
         uint32_t km = (uint32_t)c->odo;
+        if (did == 0xF187 || did == 0xF190) {
+            const char *t = did == 0xF187 ? "5NA920791B " : c->cfg.vin;
+            size_t n = strlen(t);
+            memcpy(out + 3, t, n);
+            respond(c, rx, tx, false, out, (int)n + 3);
+            return;
+        }
         if (did == 0x2203) {
             out[3] = (uint8_t)(km >> 16);
             out[4] = (uint8_t)(km >> 8);

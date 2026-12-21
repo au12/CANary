@@ -59,23 +59,47 @@ static bool authorized(httpd_req_t *req)
     return false;
 }
 
-static esp_err_t stream_file(httpd_req_t *req, const char *path, const char *type, const char *download)
+/* A file, or the part of it the request asked for. Drive recordings name the car only by its model. */
+static esp_err_t stream_file(httpd_req_t *req, const cn_api_resp *r)
 {
-    FILE *f = fopen(path, "rb");
+    FILE *f = fopen(r->send_file, "rb");
     if (!f) {
-        json_error(req, "404 Not Found", "not found");
+        json_error(req, "404 Not Found", "That file is not on the device any more.");
         return ESP_OK;
     }
-    char disp[120];
-    httpd_resp_set_type(req, type);
-    if (download && download[0]) {
-        snprintf(disp, sizeof(disp), "attachment; filename=\"%s\"", download);
+    long size = -1, from = 0, left = -1;
+    if (fseek(f, 0, SEEK_END) == 0) size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (r->file_length) {
+        from = size >= 0 && r->file_offset > size ? size : r->file_offset;
+        left = r->file_length < 0 ? 0 : r->file_length;
+        if (size >= 0 && left > size - from) left = size - from;
+        fseek(f, from, SEEK_SET);
+    }
+    static char disp[120], total[24]; /* the server copies headers only when the response goes out: kept until then */
+    httpd_resp_set_type(req, r->content_type);
+    if (r->download_name[0]) {
+        snprintf(disp, sizeof(disp), "attachment; filename=\"%s\"", r->download_name);
         httpd_resp_set_hdr(req, "Content-Disposition", disp);
     }
-    char *buf = malloc(4096);
+    if (r->file_length) {
+        snprintf(total, sizeof(total), "%ld", size);
+        httpd_resp_set_hdr(req, "X-Canary-Total", total);
+    }
+    char *buf = malloc(4096 + 2 * CN_REDACT_MARGIN);
     size_t n;
+    long at = from;
     esp_err_t err = ESP_OK;
-    while (buf && err == ESP_OK && (n = fread(buf, 1, 4096, f)) > 0) err = httpd_resp_send_chunk(req, buf, (ssize_t)n);
+    while (buf && err == ESP_OK && left != 0) {
+        size_t want = left > 0 && left < 4096 ? (size_t)left : 4096;
+        const char *out = buf;
+        if (r->redact_vin && g_engine) out = cn_file_window(f, at, want, buf, &n, g_engine->vin); /* the VIN's serial part, wherever it is */
+        else n = fread(buf, 1, want, f);
+        if (!n) break;
+        err = httpd_resp_send_chunk(req, out, (ssize_t)n);
+        at += (long)n;
+        if (left > 0) left -= (long)n;
+    }
     free(buf);
     fclose(f);
     if (err == ESP_OK) httpd_resp_send_chunk(req, NULL, 0);
@@ -138,16 +162,14 @@ static esp_err_t handle_ota(httpd_req_t *req)
     return ESP_OK;
 }
 
-static void system_json(httpd_req_t *req)
+static void system_json(cn_buf *out)
 {
     static const char *const reasons[] = {"unknown", "power on", "external", "software", "panic", "interrupt watchdog", "task watchdog",
                                           "other watchdog", "deep sleep", "brownout", "sdio"};
     esp_reset_reason_t rr = esp_reset_reason();
     const esp_partition_t *run = esp_ota_get_running_partition();
-    cn_buf b;
-    cn_buf_init(&b);
     cn_jw w;
-    cn_jw_init(&w, &b);
+    cn_jw_init(&w, out);
     cn_jw_obj(&w);
     cn_jw_kstr(&w, "fw", CN_FW_VERSION);
     cn_jw_kstr(&w, "build", g_web_build);
@@ -165,9 +187,32 @@ static void system_json(httpd_req_t *req)
     cn_jw_kbool(&w, "sd_mounted", sd_mounted());
     cn_jw_kint(&w, "uptime_s", esp_timer_get_time() / 1000000);
     cn_jw_end_obj(&w);
-    httpd_resp_set_type(req, "application/json");
-    httpd_resp_send(req, b.p ? b.p : "{}", (ssize_t)b.len);
-    cn_buf_free(&b);
+}
+
+/* cn_platform.api: the routes the firmware serves outside the core. They answer the same over Wi-Fi and
+ * over the phone link, because both reach them through cn_api_handle. */
+bool fw_api(void *ctx, const cn_api_req *req, cn_api_resp *r)
+{
+    (void)ctx;
+    bool post = !strcmp(req->method, "POST");
+    r->status = 200;
+    r->content_type = "application/json";
+    if (!post && !strcmp(req->path, "/api/system")) {
+        system_json(&r->body);
+        return true;
+    }
+    if (!post && !strcmp(req->path, "/api/wifi/scan")) {
+        char *json = net_scan_json();
+        cn_buf_puts(&r->body, json ? json : "{\"networks\":[]}");
+        free(json);
+        return true;
+    }
+    if (post && !strcmp(req->path, "/api/ap")) {
+        net_ap_enable(15);
+        cn_buf_puts(&r->body, "{\"ok\":true}");
+        return true;
+    }
+    return update_api(req, r);
 }
 
 static esp_err_t handle_api(httpd_req_t *req, const char *path, const char *query)
@@ -175,25 +220,18 @@ static esp_err_t handle_api(httpd_req_t *req, const char *path, const char *quer
     bool post = req->method == HTTP_POST;
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     if (post && !strcmp(path, "/api/ota")) return handle_ota(req);
-    if (!post && !strcmp(path, "/api/system")) {
-        system_json(req);
-        return ESP_OK;
-    }
     if (!g_engine) {
+        /* recovery mode: what the device is, and a firmware upload; nothing else runs */
+        if (!post && !strcmp(path, "/api/system")) {
+            cn_buf b;
+            cn_buf_init(&b);
+            system_json(&b);
+            httpd_resp_set_type(req, "application/json");
+            httpd_resp_send(req, b.p ? b.p : "{}", (ssize_t)b.len);
+            cn_buf_free(&b);
+            return ESP_OK;
+        }
         json_error(req, "503 Service Unavailable", "recovery mode");
-        return ESP_OK;
-    }
-    if (!post && !strcmp(path, "/api/wifi/scan")) {
-        char *json = net_scan_json();
-        httpd_resp_set_type(req, "application/json");
-        httpd_resp_sendstr(req, json ? json : "{\"networks\":[]}");
-        free(json);
-        return ESP_OK;
-    }
-    if (post && !strcmp(path, "/api/ap")) {
-        net_ap_enable(15);
-        httpd_resp_set_type(req, "application/json");
-        httpd_resp_sendstr(req, "{\"ok\":true}");
         return ESP_OK;
     }
     char *body = NULL;
@@ -224,12 +262,20 @@ static esp_err_t handle_api(httpd_req_t *req, const char *path, const char *quer
     if (!cn_api_handle(g_engine, &areq, &resp)) {
         json_error(req, "404 Not Found", "no such endpoint");
     } else if (resp.send_file[0]) {
-        err = stream_file(req, resp.send_file, resp.content_type, resp.download_name);
+        err = stream_file(req, &resp);
     } else {
-        char status[8];
+        char status[8], disp[120], total[24];
         snprintf(status, sizeof(status), "%d", resp.status);
         if (resp.status != 200) httpd_resp_set_status(req, status);
         httpd_resp_set_type(req, resp.content_type);
+        if (resp.download_name[0]) {
+            snprintf(disp, sizeof(disp), "attachment; filename=\"%s\"", resp.download_name);
+            httpd_resp_set_hdr(req, "Content-Disposition", disp);
+        }
+        if (resp.total) {
+            snprintf(total, sizeof(total), "%ld", resp.total);
+            httpd_resp_set_hdr(req, "X-Canary-Total", total);
+        }
         err = httpd_resp_send(req, resp.body.p ? resp.body.p : "", (ssize_t)resp.body.len);
     }
     cn_buf_free(&resp.body);

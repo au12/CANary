@@ -187,7 +187,7 @@ host_platform *host_platform_create(simcar *car, const char *state_dir, bool ste
                           .can_open = p_can_open, .can_close = p_can_close, .can_send = p_can_send, .can_recv = p_can_recv,
                           .vbat = p_vbat, .http = p_http, .kv_load = p_kv_load, .kv_save = p_kv_save, .lock = p_lock,
                           .unlock = p_unlock, .data_dir = p_data_dir, .storage_info = p_storage_info, .random32 = p_random,
-                          .rel_s = p_rel};
+                          .rel_s = p_rel, .api = host_api};
     return h;
 }
 
