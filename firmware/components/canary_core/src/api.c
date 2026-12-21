@@ -694,8 +694,9 @@ static void api_diag(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
     const char *who = cJSON_IsString(unit) && unit->valuestring[0] ? unit->valuestring : cJSON_IsString(tx) ? tx->valuestring : "";
     bool found = who[0] && cn_unit_lookup(e, who, cJSON_IsString(rx) ? rx->valuestring : "", &a.addr, name, sizeof(name), why, sizeof(why));
     a.req_len = cJSON_IsString(data) ? cn_parse_hex(data->valuestring, a.req, 7) : -1;
+    bool named = who[0] != 0; /* who points into d: read it before d is freed */
     cJSON_Delete(d);
-    if (!who[0]) {
+    if (!named) {
         fail(r, 400, "Choose a control unit, or type its address in hex (like 7E0).");
         return;
     }

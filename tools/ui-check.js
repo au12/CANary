@@ -266,6 +266,8 @@ async function run() {
   /* Test this car for a profile, on the car with the ignition on */
   {
     const page = await newPage(browser, 'phone', false);
+    await page.request.post(`${KOEO}/api/wake`); /* as "Look for the car": CANary goes quiet when the ignition is left on */
+    await page.waitForTimeout(2000);
     await open(page, KOEO, '/device/test');
     await page.waitForSelector('[data-act=test-start]');
     check(!(await page.$eval('[data-act=test-start]', b => b.disabled)), 'Start is greyed out with the ignition on');
@@ -294,26 +296,40 @@ async function run() {
   /* tools: ask a unit, by name and by address, and search a range */
   {
     const page = await newPage(browser, 'desktop', false);
+    await page.request.post(`${KOEO}/api/wake`);
+    await page.waitForTimeout(2000);
     await open(page, KOEO, '/device/tools');
     await page.waitForFunction(() => document.querySelector('select[data-units]').options.length > 1, null, { timeout: 10000 });
     const form = 'form[data-form=diag]';
-    await page.fill(`${form} input[name=data]`, '22 F1 90');
-    await page.click(`${form} button.primary`);
-    await page.waitForFunction(() => !/Asking/.test(document.querySelector('#dvDiag').innerText), null, { timeout: 20000 });
-    let out = await page.innerText('#dvDiag');
-    check(/62 F1 90/.test(out) && /As text/.test(out), `asking the engine for its VIN: ${out}`);
-    await page.fill(`${form} input[name=tx]`, '714');
-    await page.fill(`${form} input[name=data]`, '22 F1 87');
-    await page.click(`${form} button.primary`);
-    await page.waitForFunction(() => !/Asking/.test(document.querySelector('#dvDiag').innerText), null, { timeout: 20000 });
-    out = await page.innerText('#dvDiag');
-    check(/62 F1 87/.test(out) && /77E/.test(out), `asking 714 for its part number: ${out}`);
-    await page.fill(`${form} input[name=tx]`, '7E0');
-    await page.fill(`${form} input[name=data]`, '2E F1 90 00');
-    await page.click(`${form} button.primary`);
-    await page.waitForFunction(() => !/Asking/.test(document.querySelector('#dvDiag').innerText), null, { timeout: 20000 });
-    out = await page.innerText('#dvDiag');
-    check(/only reads|not allowed|read/i.test(out), `a write was not refused plainly: ${out}`);
+    /* what was sent, for the failure message */
+    let sent = '';
+    page.on('request', rq => { if (/\/api\/diag\/request/.test(rq.url())) sent = rq.postData() || '(no body)'; });
+    const ask = async (tx, data) => {
+      /* the unit list has to be in place and the fields filled before Send: a fast runner got there first */
+      await page.waitForFunction(() => document.querySelector('form[data-form=diag] select[name=unit]').value !== '', null, { timeout: 10000 });
+      await page.fill(`${form} input[name=tx]`, tx);
+      await page.fill(`${form} input[name=data]`, data);
+      await page.waitForFunction(([t, d]) => {
+        const f = document.querySelector('form[data-form=diag]');
+        return f.elements.tx.value === t && f.elements.data.value === d;
+      }, [tx, data], { timeout: 5000 });
+      sent = '';
+      await page.click(`${form} button.primary`);
+      await page.waitForFunction(() => /\S/.test(document.querySelector('#dvDiag').innerText) && !/Asking/.test(document.querySelector('#dvDiag').innerText), null, { timeout: 20000 });
+      const out = await page.innerText('#dvDiag');
+      const state = await page.evaluate(() => {
+        const f = document.querySelector('form[data-form=diag]');
+        return `unit=${f.elements.unit.value} tx=${f.elements.tx.value} data=${f.elements.data.value} forms=${document.querySelectorAll('form[data-form=diag]').length}`;
+      });
+      return { out, why: `${out} [sent ${sent}; form ${state}]` };
+    };
+    let a = await ask('', '22 F1 90');
+    check(/62 F1 90/.test(a.out) && /As text/.test(a.out), `asking the engine for its VIN: ${a.why}`);
+    a = await ask('714', '22 F1 87');
+    check(/62 F1 87/.test(a.out) && /77E/.test(a.out), `asking 714 for its part number: ${a.why}`);
+    a = await ask('7E0', '2E F1 90 00');
+    let out = a.out;
+    check(/only reads|not allowed|read/i.test(out), `a write was not refused plainly: ${a.why}`);
     const disc = 'form[data-form=discover]';
     await page.fill(`${disc} input[name=from]`, 'F180');
     await page.fill(`${disc} input[name=to]`, 'F19F');

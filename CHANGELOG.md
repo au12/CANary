@@ -44,6 +44,9 @@ finds out what your car can report so it can get a profile.
   timeouts say what happened.
 - **A downloaded drive recording held the full VIN** in its last line. It is masked everywhere in
   the file now, not only in the header.
+- **Ask a control unit could answer "Choose a control unit"** when one was chosen: the unit's name
+  was read after the request holding it had been freed. The engine tests now also run under
+  AddressSanitizer for every release.
 
 ## v0.6.0 — 2026-12-21
 

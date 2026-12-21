@@ -1751,6 +1751,17 @@ static void test_vehicle_report(void)
     char *b = api_get(r.e, "/api/report", NULL, &st, NULL);
     CHECK(st == 200 && b && strstr(b, "\"can_start\":true") && strstr(b, "\"running\":false"));
     free(b);
+    /* a unit by its name or its address: the name was once read after the request holding it was freed,
+     * which ASan catches here and a busy device turned into "Choose a control unit" */
+    b = api_post(r.e, "/api/diag/request", "{\"unit\":\"engine\",\"data\":\"2EF19000\"}", &st);
+    CHECK(st == 403 && b && strstr(b, "only reads"));
+    free(b);
+    b = api_post(r.e, "/api/diag/request", "{\"unit\":\"714/77E\",\"data\":\"2EF18700\"}", &st);
+    CHECK(st == 403 && b && strstr(b, "only reads"));
+    free(b);
+    b = api_post(r.e, "/api/diag/request", "{\"tx\":\"nonesuch\",\"data\":\"22F190\"}", &st);
+    CHECK(st == 400 && b && strstr(b, "\\\"nonesuch\\\" is neither"));
+    free(b);
     /* the quick test: standard OBD-II, the units on the bus and what each says about itself */
     b = api_post(r.e, "/api/report/start", "{\"plan\":\"quick\"}", &st);
     CHECK(st == 200);
