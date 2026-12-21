@@ -1,5 +1,50 @@
 # Changelog
 
+## v0.7.0 — 2026-12-21
+
+Ready for other cars: settings you can find your way around, updates in one tap, and a test that
+finds out what your car can report so it can get a profile.
+
+### Added
+- **Update CANary from GitHub.** Settings > Update CANary asks GitHub for the newest release when it
+  opens; **Install** downloads it, checks it against the release's SHA256SUMS and that it is CANary
+  firmware, installs it to the spare slot and restarts. The car has to be parked. A daily check can
+  be switched on; it only asks GitHub for the newest version.
+- **Updates through the phone.** With no internet in the car, the same page in the Glovebox app has
+  the phone download the release and send it to CANary over Bluetooth, checked the same way.
+- **Test this car for a profile.** With the ignition on and the engine off, CANary asks the car
+  everything it answers: the standard OBD-II data, which control units are on its diagnostic network
+  (every address from 600 to 7F7, 29-bit and BMW-style addressing), what each says about itself, and
+  which identifiers each answers. Quick (about 2 minutes), Standard (20), Thorough (an hour) or
+  Everything. It only reads, stops if the engine starts or the battery falls below 11.8 V, and saves
+  a JSON report to send in a car report. The format is in docs/vehicle-report.md.
+- **Help and support.** One support bundle to attach to a problem report (debug info, a snapshot of
+  every reading and the device log), each part on its own, and recent drive recordings, as downloads
+  in a browser and in the Glovebox app. They leave out passwords, keys, Wi-Fi names, addresses, unit
+  serial numbers and the VIN's last six characters.
+- **(i) beside every tool** opens the technical detail: what is sent, what comes back, what it means.
+- **A browser check** (`tools/ui-check.js`) drives every page in Chrome at phone and desktop sizes,
+  in a browser and as inside the app, against two simulators; CI runs it for every release.
+  `canary-sim --koeo 1` leaves the simulated car with the ignition on and the engine off.
+
+### Changed
+- **Device is now Settings,** laid out like the Glovebox app's: one short grouped list (Wi-Fi,
+  Glovebox, phone app, vehicle, units, power, storage, name and password, update, help), each row
+  showing its state with a page behind it, and anything that needs doing at the top. Settings save
+  the moment they change; there are no Save buttons.
+- **Ask a control unit** takes a unit from a list or any address (`7E0`, `714/77E`, `18DA10F1`) and
+  finds out where the unit answers from. A unit's refusal is explained in plain words.
+- **Live data in the Glovebox app** fetches the list of readings once and then only their values,
+  so it keeps up over Bluetooth.
+
+### Fixed
+- **The tools did nothing useful in the Glovebox app.** Answers over 64 KB (what this car answers,
+  live data, the profile) were dropped by the Bluetooth link and ended in a vague timeout, and some
+  requests never reached the device. Any answer now comes in 48 KB parts when it has to, and
+  timeouts say what happened.
+- **A downloaded drive recording held the full VIN** in its last line. It is masked everywhere in
+  the file now, not only in the header.
+
 ## v0.6.0 — 2026-12-21
 
 What else the Tiguan answers, put to work, and drives that upload in a sixth of the time.

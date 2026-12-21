@@ -5,6 +5,9 @@ Items move up when someone needs them; [say so in an issue](https://github.com/a
 
 ## Shipped
 
+- **0.7.0** Ready for other cars: Settings laid out like the Glovebox app; updates from GitHub in one
+  tap, or through the phone; "Test this car for a profile" and its report; Help and support
+  downloads with personal details left out; the tools fixed in the Glovebox app.
 - **0.6.0** From what else the Tiguan answers: oil level against the engine's own minimum, battery
   charge from the battery monitor, fuel pump effort; watched figures (misfires counted per cylinder,
   fuel in the oil, battery resistance, oil wear since the service); the oil service counter that
