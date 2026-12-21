@@ -31,8 +31,8 @@ cluster's list showed as a trouble code. All fixed, and the profile corrected ag
 - **Self-tests "close to a limit" mean it.** 25 of the Tiguan's 39 results were "close", mostly counts
   of 0 "allowed 0 to 65535". A limit at the end of what a result's scaling can hold limits nothing, so
   only real limits count now, and one figure checked against an upper and a lower limit in two results
-  is judged against the window they make: 5 of the 39 are close, among them the rear oxygen sensor on
-  both sides of its window. `GET /api/selftests` gives each result's `uas`, `limits` and `close`, and the page
+  is judged against the window they make: 3 of the 39 are close, the rear oxygen sensor on both sides
+  of its window and the front oxygen sensor's heater. `GET /api/selftests` gives each result's `uas`, `limits` and `close`, and the page
   says "at most 500 ms" instead of "allowed 0 to 500".
 - **Values that mean "no value"** (all bits set, or a temperature colder than -70 °C from a raw 0
   through a kelvin offset) are dropped instead of recorded as 3276.7 °C, 655.35 % or -273 °C.
