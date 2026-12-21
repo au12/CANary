@@ -16,6 +16,13 @@ Items move up when someone needs them; [say so in an issue](https://github.com/a
   frames, battery health and service counters; a tuned-engine setting; the discovery tool;
   readings marked when confirmed on a car.
 
+## Built, not released yet
+
+- From what else the Tiguan answers: oil level against the engine's minimum, battery charge,
+  fuel pump effort; watched figures (misfires per cylinder, fuel in the oil, battery resistance,
+  oil wear); the oil service counter for Glovebox's reset detection; packed uploads; frozen
+  readings learned as not reported; misfires on cylinders 3 and 4 corrected. See CHANGELOG.
+
 ## 1. The first real drive
 
 The Tiguan has now recorded thirteen drives (0.3.0 and 0.4.0), and they reshaped the profile. Still to do:
@@ -23,8 +30,11 @@ The Tiguan has now recorded thirteen drives (0.3.0 and 0.4.0), and they reshaped
 - Confirm on the Tiguan with the next release: every standard reading arrives from the engine, the
   clock is dated from the phone or Glovebox, drives upload through the phone, the boost and rail
   pressure checks give verdicts.
-- Find a live low-side fuel pressure identifier for the Gen 3B (11C8 reads 0) and the knock retard of
-  cylinders 1, 2 and 4 (only 13F4 answers, and it never reads below 1.9°, so its scaling is in doubt).
+- The Tiguan has no low-side fuel pressure sensor: the engine commands a pressure (11CE, 400 to
+  666 kPa) and drives the pump open-loop, and 11C8 answers 0. Its fuel pump effort (11A4) stands in.
+  Still open: the knock retard of cylinders 1, 2 and 4 (only 13F4 answers, and it never reads below
+  1.9°, so its scaling is in doubt), and which of the oil pressure candidates (177D, 381D, 1503), if
+  any, this engine answers. The support file from the next drives settles both.
 - Go through **What this car answers** and fix the Volkswagen identifiers that are wrong or
   missing. Compare every reading with a scan tool, at idle and on a drive, and correct the
   scalings.

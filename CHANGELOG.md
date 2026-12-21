@@ -1,5 +1,41 @@
 # Changelog
 
+## Unreleased
+
+What else the Tiguan answers, put to work, and drives that upload in a sixth of the time.
+
+### Added
+- **Oil level (EA888).** The sump sensor's level (11BA) against the engine's own minimum (11BB),
+  the middle of many readings on a steady drive: advisory within 5 mm, warning below it. Before the
+  Tiguan's oil change on Dec 19 its oil sat about 15 mm below the minimum; after it, 21 mm above.
+- **Battery charge (MQB).** The battery monitor's state of charge at the start of each drive
+  (gateway 2A0C): advisory below 60 %, warning below 50 %.
+- **Fuel pump effort (EA888).** How hard the engine drives the tank pump (11A4) under load:
+  advisory above 90 %. The Tiguan has no low-side pressure sensor, so this is its early warning.
+  A pump driven flat out reads 100 % rather than "no value" (new source key `full`).
+- **Watched figures.** A check marked `"watch": true` is worked out drive by drive like any other,
+  never judged, and listed on its own under **Watched**: misfires counted per cylinder from the
+  engine's lifetime counters (the Tiguan's road trip added 8, 9 and 6 on cylinders 2, 3 and 4), the
+  engine's estimate of fuel in the oil, battery internal resistance, the cluster's oil wear since
+  the oil service, and oil pressure above 3000 rpm on engines that report it.
+- **The oil service counter.** The instrument cluster's oil wear (224B) is marked as a counter since
+  the service (`"measures": "since"`): not sent as a countdown, and Glovebox 0.10 takes its reset as
+  the oil service done and offers to log it.
+- **Packed uploads.** For a server that asks (Glovebox 0.10), drives over 32 KB go packed: each
+  reading's time as the step from the one before, deflated (sdefl, vendored) as gzip members, about
+  a sixth of the bytes. The 22 MB road trip becomes about 3.7 MB, minutes instead of most of an hour
+  over the phone's Bluetooth link. The packed copy is made once and kept until the server has it.
+- **Readings frozen drive after drive are learned.** A `"moves"` reading whose identifier answers
+  one exact figure on three drives in a row, with ten minutes of it each time, is remembered as not
+  reported by this car: the next source is tried, or its checks say "not available on this car"
+  instead of "not judged" after every drive (the Tiguan's low-side fuel pressure).
+- `known(x, fallback)` in expressions, for sums whose parts not every car reports.
+
+### Fixed
+- **Misfires per cylinder (EA888).** Cylinders 3 and 4 read from 1148 and 1149 (firing order 1-3-4-2),
+  which the OBDb import had labelled as fuel metering and boost readings.
+- The OBDb Tiguan readings are refreshed (2f5d4fa), leaving out what the curated profile now reads.
+
 ## v0.5.0 — 2026-12-21
 
 What the first real drives taught: thirteen drives of a 2018 Tiguan, including a 480 km and a 360 km
