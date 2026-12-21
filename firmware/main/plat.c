@@ -31,7 +31,15 @@ static int64_t p_mono(void *ctx) { return esp_timer_get_time() / 1000; }
 static int64_t p_wall(void *ctx)
 {
     time_t t = time(NULL);
-    return t > 1700000000 ? (int64_t)t : 0;
+    return cn_time_plausible((int64_t)t) ? (int64_t)t : 0;
+}
+
+/* The clock chip keeps counting while the board sleeps and restarts, set or not: drives recorded
+ * before the real time is known are dated from it later. */
+static int64_t p_rel(void *ctx)
+{
+    int64_t t = 0;
+    return bsp_rtc_read_raw(&t) && t > 0 ? t : 0;
 }
 
 static void p_set_wall(void *ctx, int64_t unix_s)
@@ -260,7 +268,7 @@ static int p_http(void *ctx, const cn_http_req *req, cn_http_resp *resp)
 void plat_fill(cn_platform *pf)
 {
     if (!s_lock) s_lock = xSemaphoreCreateRecursiveMutex();
-    *pf = (cn_platform){.mono_ms = p_mono, .wall_s = p_wall, .set_wall_s = p_set_wall, .delay_ms = p_delay, .can_open = p_can_open,
+    *pf = (cn_platform){.mono_ms = p_mono, .wall_s = p_wall, .set_wall_s = p_set_wall, .rel_s = p_rel, .delay_ms = p_delay, .can_open = p_can_open,
                         .can_close = p_can_close, .can_send = p_can_send, .can_recv = p_can_recv, .vbat = p_vbat, .http = p_http,
                         .kv_load = p_kv_load, .kv_save = p_kv_save, .lock = p_lock, .unlock = p_unlock, .data_dir = p_data_dir,
                         .storage_info = p_storage_info, .storage_kind = p_storage_kind, .random32 = p_random};

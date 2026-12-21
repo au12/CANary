@@ -49,6 +49,7 @@ int cn_dtc_parse_obd(const uint8_t *resp, int len, uint8_t kind, uint32_t src, c
     for (int i = 0; i < avail && n < max; i++) {
         uint8_t hi = resp[2 + i * 2], lo = resp[3 + i * 2];
         if (!hi && !lo) continue;
+        if (hi == 0xFF && lo == 0xFF) continue; /* filler, not a code (it would read U3FFF) */
         memset(&out[n], 0, sizeof(out[n]));
         cn_dtc_format(hi, lo, out[n].code);
         out[n].kind = kind;
@@ -66,6 +67,9 @@ int cn_dtc_parse_uds(const uint8_t *resp, int len, uint32_t src, uint8_t ecu, cn
     for (int i = 3; i + 3 < len && n < max; i += 4) {
         uint8_t hi = resp[i], mid = resp[i + 1], ftb = resp[i + 2], st = resp[i + 3];
         if (!hi && !mid && !ftb) continue;
+        /* FFFFxx is no trouble code: a 2018 Tiguan's instrument cluster reports one on every drive
+           ("U3FFF"), with the check-engine light off and nothing in the engine's own list */
+        if (hi == 0xFF && mid == 0xFF) continue;
         memset(&out[n], 0, sizeof(out[n]));
         cn_dtc_format(hi, mid, out[n].code);
         out[n].ftb = ftb;
@@ -77,6 +81,16 @@ int cn_dtc_parse_uds(const uint8_t *resp, int len, uint32_t src, uint8_t ecu, cn
         n++;
     }
     return n;
+}
+
+/* Control units answer "no value right now" with all bits set (0xFF, 0xFFFF, ...), or for a signed
+ * figure with its largest or smallest number. Read through a profile's scaling those become 3276.7 °C,
+ * 655.35 % or 65535 Nm, so readings of a byte or more drop them. A flag or a few bits keeps every value. */
+bool cn_raw_unavailable(double raw, int nbits, bool sign)
+{
+    if (nbits < 8 || nbits > 32) return false;
+    if (!sign) return raw == (double)((1ull << nbits) - 1);
+    return raw == (double)((1ll << (nbits - 1)) - 1) || raw == -(double)(1ll << (nbits - 1));
 }
 
 bool cn_extract_bits(const uint8_t *data, int data_len, int bit, int nbits, bool sign, bool lsb, double *out)

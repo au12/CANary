@@ -96,26 +96,40 @@ static uint8_t bcd2dec(uint8_t v) { return (uint8_t)((v >> 4) * 10 + (v & 0x0F))
 static uint8_t dec2bcd(int v) { return (uint8_t)(((v / 10) << 4) | (v % 10)); }
 #endif
 
-bool bsp_rtc_read(int64_t *unix_s)
+static bool bcd_ok(uint8_t v) { return (v & 0x0F) <= 9 && (v >> 4) <= 9; }
+
+/* strict: the registers hold a real date; otherwise whatever they count is decoded the same way every
+ * time, so readings taken while the chip keeps counting stay the right distance apart */
+static bool rtc_read(int64_t *unix_s, bool strict)
 {
 #if BOARD_HAS_I2C && BOARD_HAS_RTC
     uint8_t reg = 0x10, d[7];
     if (!s_rtc || i2c_master_transmit_receive(s_rtc, &reg, 1, d, 7, 100) != ESP_OK) return false;
     struct tm tm = {.tm_sec = bcd2dec(d[0] & 0x7F), .tm_min = bcd2dec(d[1] & 0x7F), .tm_hour = bcd2dec(d[2] & 0x3F),
                     .tm_mday = bcd2dec(d[4] & 0x3F), .tm_mon = bcd2dec(d[5] & 0x1F) - 1, .tm_year = bcd2dec(d[6]) + 100};
-    if (tm.tm_year < 125 || tm.tm_mon < 0 || tm.tm_mon > 11 || tm.tm_mday < 1 || tm.tm_mday > 31 || tm.tm_hour > 23) return false;
+    bool digits = bcd_ok(d[0] & 0x7F) && bcd_ok(d[1] & 0x7F) && bcd_ok(d[2] & 0x3F) && bcd_ok(d[4] & 0x3F) &&
+                  bcd_ok(d[5] & 0x1F) && bcd_ok(d[6]);
+    if (strict && (!digits || tm.tm_year < 124 || tm.tm_mon < 0 || tm.tm_mon > 11 || tm.tm_mday < 1 || tm.tm_mday > 31 ||
+                   tm.tm_hour > 23 || tm.tm_min > 59 || tm.tm_sec > 59))
+        return false;
+    if (tm.tm_mon < 0) tm.tm_mon = 0;
+    if (tm.tm_mon > 11) tm.tm_mon = 11;
     /* days since 1970 without relying on the C library's time zone state */
     static const int cum[12] = {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
     int y = tm.tm_year + 1900;
     int64_t days = (int64_t)(y - 1970) * 365 + (y - 1969) / 4 - (y - 1901) / 100 + (y - 1601) / 400 + cum[tm.tm_mon] + tm.tm_mday - 1;
     if (tm.tm_mon > 1 && ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0)) days++;
     *unix_s = days * 86400 + tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec;
-    return true;
+    return !strict || cn_time_plausible(*unix_s);
 #else
     (void)unix_s;
+    (void)strict;
     return false;
 #endif
 }
+
+bool bsp_rtc_read(int64_t *unix_s) { return rtc_read(unix_s, true); }
+bool bsp_rtc_read_raw(int64_t *unix_s) { return rtc_read(unix_s, false); }
 
 void bsp_rtc_write(int64_t unix_s)
 {

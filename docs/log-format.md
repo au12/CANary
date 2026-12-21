@@ -7,7 +7,9 @@ Each drive leaves two files in `canary/logs/` on the SD card:
 
 A drive's id is its start time in UTC plus four random hex digits, for example
 `20261121T150807Z-b595`. A drive that began before the device knew the time is named
-`nt-` plus eight hex digits and gets its date when the clock is set.
+`nt-` plus eight hex digits and gets its date when the clock is set. Firmware before 0.5 believed
+a clock chip that had lost its power and named drives in the year 2110; their `#start` is that
+false date, which a reader should not believe (Glovebox takes the start sent with the upload).
 
 ## The recording (`.cnl`)
 
@@ -120,6 +122,7 @@ still valid up to its last complete line. Readers should ignore event kinds they
 | --- | --- |
 | `distance_km` | Integrated from vehicle speed |
 | `fuel_l` | Integrated from the fuel rate, when the car reports one |
+| `start_rel` | Only on a drive recorded before the device knew the time: its start on the board clock's own count, which the device uses to date the drive when the time arrives (and then removes) |
 | `max_speed` | km/h |
 | `samples`, `bytes` | Lines and size of the recording |
 | `reason` | Why the drive ended: `ignition off`, `engine off`, `restart`, `firmware update`, … or `power lost` for a drive the device finished after it restarts: such a log has no summary of its own until then, and its `end` line and summary carry only the id, start, length and sample count; the server works out the rest from the samples. |

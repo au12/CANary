@@ -123,7 +123,8 @@ The EA888 profile adds the engine computer's own identifiers in front, in one li
 | `dec` | Decimals to show |
 | `min`, `max` | A decoded value outside this range is thrown away as implausible |
 | `log` | `false` keeps the signal out of recordings |
-| `tier` | `"extended"` marks a reading that is recorded and shown but that no check uses. Imported readings carry it. |
+| `tier` | `"extended"` marks a reading that is recorded and shown but that no check uses. Imported readings carry it. An imported reading decoded exactly like a reading listed before it, from the same reply, is shown live but not recorded a second time. |
+| `moves` | `true` for a live measurement (a temperature, a pressure, boost) that cannot sit on one exact figure for a whole drive. A check whose value reads it directly counts only once it has changed during the drive, so a dead sensor or an identifier that answers a constant gives "not judged" instead of a verdict. Glovebox applies the same rule to the recording. |
 | `service` | `{"item": "oil", "name": "Oil service", "measures": "distance"}` marks one of the car's own service counters (`measures` is `distance` in km, or `days`). It is sent in the check-in so Glovebox can keep a reminder in step. |
 | `verified` | The cars this reading was confirmed on, as text: `["2016 BMW 435i xDrive Gran Coupe"]`. The Live page marks it. |
 | `about` | A sentence on what the reading is, where the name does not say enough |

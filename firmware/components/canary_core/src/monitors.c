@@ -4,10 +4,52 @@
 #include "canary/core.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define TICK_S 0.5
+
+/* A value as the recording holds it (six significant digits), so that whether a reading "moved" is
+ * decided the same way here and in Glovebox, which only has the recording. */
+static double as_recorded(double v)
+{
+    char b[32];
+    snprintf(b, sizeof(b), "%.6g", v);
+    return strtod(b, NULL);
+}
+
+/* Notes, for every reading marked "moves", whether it has changed since its first value this drive. */
+static void track_moves(cn_profile *p, const double *vars)
+{
+    for (int i = 0; i < p->nsignals; i++) {
+        cn_signal *s = &p->signals[i];
+        if (!s->moves || s->mv_moved || isnan(vars[i])) continue;
+        double v = as_recorded(vars[i]);
+        if (!s->mv_has) {
+            s->mv_has = true;
+            s->mv_first = v;
+        } else if (v != s->mv_first) {
+            s->mv_moved = true;
+        }
+    }
+}
+
+/* Whether the check may count this tick: every moving reading it measures has changed at least once
+ * this drive. *stuck is set to one that has a value but has not changed (-1 when the hold-up is only a
+ * reading with no value yet, which is "not reported", not "stuck"). */
+static bool moved_enough(const cn_profile *p, const cn_monitor *m, int *stuck)
+{
+    bool ok = true;
+    *stuck = -1;
+    for (int i = 0; i < m->nmv; i++) {
+        const cn_signal *s = &p->signals[m->mv[i]];
+        if (s->mv_moved) continue;
+        ok = false;
+        if (s->mv_has && *stuck < 0) *stuck = m->mv[i];
+    }
+    return ok;
+}
 
 void cn_monitors_reset(cn_profile *p)
 {
@@ -25,12 +67,19 @@ void cn_monitors_reset(cn_profile *p)
         m->status = CN_SEV_NODATA;
         m->has_result = false;
         m->result = NAN;
+        m->stuck_s = 0;
+        m->stuck_sig = -1;
+    }
+    for (int i = 0; i < p->nsignals; i++) {
+        p->signals[i].mv_has = p->signals[i].mv_moved = false;
+        p->signals[i].mv_first = 0;
     }
 }
 
 void cn_monitors_tick(cn_profile *p, const double *vars, double trip_time_s, double dt_s)
 {
     (void)dt_s;
+    track_moves(p, vars);
     for (int i = 0; i < p->nmonitors; i++) {
         cn_monitor *m = &p->monitors[i];
         if (!m->enabled) continue;
@@ -39,6 +88,20 @@ void cn_monitors_tick(cn_profile *p, const double *vars, double trip_time_s, dou
             m->prev_true = false;
             m->gate_run = 0;
             continue;
+        }
+        if (m->nmv) {
+            /* a reading that should move has sat on one figure so far: not evidence of anything yet */
+            int still;
+            if (!moved_enough(p, m, &still)) {
+                if (still >= 0) {
+                    m->stuck_s += (float)TICK_S;
+                    m->stuck_sig = (int16_t)still;
+                }
+                m->prev_true = false;
+                m->gate_run = 0;
+                continue;
+            }
+            m->stuck_sig = -1;
         }
         if (++m->gate_run * TICK_S <= m->settle_s) continue; /* still settling */
         double v = cn_expr_eval(m->value, vars);

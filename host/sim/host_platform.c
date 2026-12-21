@@ -42,6 +42,14 @@ static void p_set_wall(void *ctx, int64_t unix_s)
     host_platform *h = ctx;
     if (h->hold_clock) return;
     h->wall_base = unix_s - p_mono(h) / 1000;
+    if (h->rel_base) h->rel_base = h->wall_base; /* like the device: setting the time rewrites the clock chip */
+}
+
+/* A clock chip that kept counting from a date it made up, like a real one after losing power. */
+static int64_t p_rel(void *ctx)
+{
+    host_platform *h = ctx;
+    return h->rel_base ? h->rel_base + p_mono(h) / 1000 : 0;
 }
 
 static void p_delay(void *ctx, int ms)
@@ -178,7 +186,8 @@ host_platform *host_platform_create(simcar *car, const char *state_dir, bool ste
     h->pf = (cn_platform){.ctx = h, .mono_ms = p_mono, .wall_s = p_wall, .set_wall_s = p_set_wall, .delay_ms = p_delay,
                           .can_open = p_can_open, .can_close = p_can_close, .can_send = p_can_send, .can_recv = p_can_recv,
                           .vbat = p_vbat, .http = p_http, .kv_load = p_kv_load, .kv_save = p_kv_save, .lock = p_lock,
-                          .unlock = p_unlock, .data_dir = p_data_dir, .storage_info = p_storage_info, .random32 = p_random};
+                          .unlock = p_unlock, .data_dir = p_data_dir, .storage_info = p_storage_info, .random32 = p_random,
+                          .rel_s = p_rel};
     return h;
 }
 

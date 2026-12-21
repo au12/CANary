@@ -46,19 +46,8 @@ static int request(cn_engine *e, const char *method, const char *path, const cha
         resp->status = -1;
         return -1;
     }
-    /* Any contact with the server is a chance to set the clock. */
-    if (resp->server_time > 1700000000 && e->pf.set_wall_s) {
-        int64_t wall = e->pf.wall_s(e->pf.ctx);
-        if (wall < 1700000000 || llabs(wall - resp->server_time) > 120) {
-            e->pf.set_wall_s(e->pf.ctx, resp->server_time);
-            if (wall < 1700000000) {
-                cn_log(e, 'i', "Clock set from the server");
-                lock(e);
-                cn_trips_fix_clock(e);
-                unlock(e);
-            }
-        }
-    }
+    /* Any contact with the server is a chance to set the clock (and to date drives recorded without it). */
+    if (resp->server_time > 0) cn_engine_set_clock(e, resp->server_time, "the server");
     return resp->status;
 }
 

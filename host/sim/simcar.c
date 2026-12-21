@@ -38,6 +38,7 @@ struct simcar {
     double speed, rpm, pedal, load, boost_target, boost_actual, coolant, oil, iat, vbat, off_for;
     double rail_target, rail_actual, lp_fuel, stft, ltft, advance, knock[4], misfire[4], misfire_acc;
     double cam_in_t, cam_in_a, cam_ex_t, cam_ex_a, odo, fuel_level, run_time, wastegate, fuel_rate;
+    double preign[4], preign_acc;
     int gear;
     /* bus */
     cn_can_frame q[QCAP];
@@ -358,6 +359,13 @@ static void step(simcar *c)
     double worst = 0;
     for (int i = 0; i < 4; i++) worst = fmin(worst, c->knock[i]);
     c->advance = 30 - c->load * 0.24 + worst;
+    if (c->cfg.preign_per_hour > 0 && c->pedal > 50 && c->rpm < 3500) { /* heavy throttle, low engine speed: where pre-ignition happens */
+        c->preign_acc += c->cfg.preign_per_hour / 3600.0 * DT * 20;
+        if (c->preign_acc >= 1) {
+            c->preign[3] += 1;
+            c->preign_acc -= 1;
+        }
+    }
     if (c->cfg.misfire_rate > 0) {
         c->misfire_acc += c->cfg.misfire_rate / 60.0 * DT;
         if (c->misfire_acc >= 1) {
@@ -658,7 +666,17 @@ static int engine_did(simcar *c, uint16_t did, uint8_t *o)
     case 0x2023: return u16(o, -worn(c, c->cfg.chain_stretch) * 0.6 * 10);
     case 0x2027: return u16(o, c->rail_actual / 10);
     case 0x116A: return u16(o, c->rail_target / 10);
-    case 0x2025: return u16(o, c->lp_fuel * 10);
+    case 0x2025: return u16(o, c->cfg.lp_sensor_dead ? 0 : c->lp_fuel * 10);
+    /* the identifiers a 2018 Tiguan (EA888 Gen 3B) answers, with the scalings of vw-ea888-gen3 */
+    case 0x11DA: return u16(o, c->boost_actual * 128);       /* manifold pressure, hPa / (5/64) */
+    case 0x11DD: return u16(o, c->boost_target * 128);
+    case 0x11BD: return u16(o, (c->oil + 273.1) * 10);
+    case 0x113F: return u16(o, c->fuel_rate * 100);           /* L/h */
+    case 0x1715: return u16(o, 36 + c->preign[0]);            /* pre-ignition counters, lifetime */
+    case 0x1718: return u16(o, 37 + c->preign[1]);
+    case 0x1716: return u16(o, 24 + c->preign[2]);
+    case 0x1717: return u16(o, 39 + c->preign[3]);
+    case 0xF42F: o[0] = (uint8_t)lround(c->fuel_level * 2.55); return 1;
     case 0x1047: return u16(o, c->load * 3.5 * 10);
     case 0x105E: return u16(o, c->vbat * 50);
     case 0x10E0: {
@@ -819,6 +837,11 @@ static void module_request(simcar *c, uint32_t tx, const uint8_t *req, int len)
         out[1] = 0x02;
         out[2] = 0xFF;
         int n = tx == 0x713 ? dtc_bytes(c->cfg.abs_dtcs, out + 3, 40, true, 0x09) : 0;
+        if (tx == 0x714 && c->cfg.filler_dtc) {
+            static const uint8_t filler[4] = {0xFF, 0xFF, 0x3C, 0x08};
+            memcpy(out + 3 + n, filler, 4);
+            n += 4;
+        }
         respond(c, rx, tx, false, out, n + 3);
         return;
     }
@@ -966,18 +989,32 @@ void simcar_rx(simcar *c, const cn_can_frame *f)
     }
     if (f->ext) return;
     if (f->id == 0x7DF) {
+        /* the transmission also answers a few functional requests: usually a little later, but on
+           some cars (tcm_first) ahead of the engine, with a support bitmap of its own */
+        bool tcm = !c->cfg.no_uds && req[0] == 0x01 && len >= 2 && (req[1] == 0x00 || req[1] == 0x20 || req[1] == 0x0D);
+        uint8_t tout[6] = {0x41, req[1], 0, 0, 0, 0};
+        int tlen = 6;
+        if (req[1] == 0x00) {
+            tout[2] = 0x18; /* PIDs 04, 05 */
+            tout[3] = 0x18; /* PIDs 0C, 0D */
+            tout[4] = 0x80; /* PID 11 */
+            tout[5] = 0x01; /* more at 20 */
+        } else if (req[1] == 0x20) {
+            tout[5] = 0x00; /* nothing from 21 to 40 */
+        } else {
+            tout[2] = (uint8_t)lround(c->speed);
+            tlen = 3;
+        }
+        if (tcm && c->cfg.tcm_first) respond(c, 0x7E9, 0x7E1, false, tout, tlen);
         engine_request(c, req, len, true, 0x7E8, 0x7E0, false);
-        /* the transmission also answers a couple of functional requests, a little later */
-        if (!c->cfg.no_uds && req[0] == 0x01 && len >= 2 && (req[1] == 0x00 || req[1] == 0x0D)) {
-            uint8_t out[6] = {0x41, req[1], 0, 0, 0, 0};
+        if (tcm && !c->cfg.tcm_first && (req[1] == 0x00 || req[1] == 0x0D)) {
             if (req[1] == 0x00) {
-                out[2] = 0x00;
-                out[3] = 0x18; /* PIDs 0C, 0D */
-                respond(c, 0x7E9, 0x7E1, false, out, 6);
-            } else {
-                out[2] = (uint8_t)lround(c->speed);
-                respond(c, 0x7E9, 0x7E1, false, out, 3);
+                tout[2] = 0x00;
+                tout[3] = 0x18; /* PIDs 0C, 0D */
+                tout[4] = 0x00;
+                tout[5] = 0x00;
             }
+            respond(c, 0x7E9, 0x7E1, false, tout, tlen);
         }
     } else if (f->id == 0x7E0) {
         engine_request(c, req, len, false, 0x7E8, 0x7E0, false);

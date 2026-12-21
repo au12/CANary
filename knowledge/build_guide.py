@@ -222,6 +222,7 @@ for i in range(1, 7):
     S[f"knock_retard_c{i}"] = dict(ref="knock_retard_cyl")
     S[f"timing_c{i}"] = dict(ref="timing_cyl")
     S[f"misfire_c{i}"] = dict(ref="misfire_cyl")
+    S[f"preign_c{i}"] = dict(ref="preign_cyl")
     S[f"rough_c{i}"] = dict(ref="rough_cyl")
 S["knock_retard_cyl"] = dict(
     what="How much the engine computer has pulled the spark back on this cylinder because its knock sensor heard knock (fuel igniting too early).",
@@ -251,7 +252,13 @@ S["misfire_cyl"] = dict(
               check=["Swap the coil with a neighbouring cylinder's and see whether the misfire moves", "Replace plugs if due", "If neither moves it, have a compression test done"],
               urgency="A flashing check engine light means misfires bad enough to damage the converter: drive gently and have it seen soon."),
 )
-S["misfire_total"] = dict(S["misfire_cyl"], what="Misfires counted across all cylinders.")
+S["misfire_total"] = dict(S["misfire_cyl"], what="Misfires counted across all cylinders.",
+                         normal=dict(lo=0, hi=8, basis="max", when="over a drive",
+                                     note="Many engines count over the last few thousand turns, so a handful now and then is normal."))
+S["preign_cyl"] = dict(
+    what="How many pre-ignition events the engine computer has counted on this cylinder over the engine's life. Pre-ignition is the fuel and air lighting before the spark, usually at heavy throttle and low engine speed.",
+    extra="The count only ever goes up. What matters is whether it rises, and how quickly: the Pre-ignition check counts each drive's rise.")
+S["preignition_count"] = dict(S["preign_cyl"], what="Pre-ignition events counted across all cylinders over the engine's life.")
 S["rough_cyl"] = dict(what="How unevenly this cylinder is running, from tiny changes in crankshaft speed as each cylinder fires. Close to zero is smooth.",
                       extra="A cylinder that drifts further from zero than the others is producing less power, often before misfires are counted.")
 S["rough_spread"] = dict(what="Spread of the uneven-running figures across cylinders. A spread that grows over weeks often comes before misfires.")
@@ -311,6 +318,10 @@ C = {
     "knock_one_cylinder": dict(first=["Find the cylinder in the drive's readings", "Swap its coil with a neighbour's and see whether it follows", "Replace the plugs if they are due"], urgency="soon"),
     "timing_one_cylinder": dict(first=["Find the cylinder in the drive's readings", "Swap its coil with a neighbour's and see whether it follows", "Replace the plugs if they are due"], urgency="soon"),
     "misfires": dict(first=["Find which cylinder is counting misfires", "Swap its coil with a neighbour's and see whether the misfire moves", "Replace the plugs if they are due"], urgency="soon"),
+    "preignition": dict(first=["Fill up with the highest-octane fuel sold nearby and see whether the count stops rising",
+                               "Check the oil level and when the oil was last changed; use oil that meets the specification in the owner's manual",
+                               "Avoid full throttle at low engine speed in a high gear: let the gearbox shift down first, especially loaded or climbing"],
+                        urgency="soon"),
     "cam_adaptation_intake": dict(first=["Keep watching the trend week to week", "Ask a VW specialist whether the value matters on your engine generation before replacing anything"], urgency="watch"),
     "cam_adaptation_exhaust": dict(first=["Keep watching the trend week to week", "Read it together with the intake value"], urgency="watch"),
     "cam_tracking": dict(first=["Check the oil level and when it was last changed", "Have the cam control solenoids cleaned or checked"], urgency="soon"),

@@ -527,6 +527,8 @@ const Health = {
     if (waiting.length) {
       html += `<details class="fold"${this.open.waiting ? ' open' : ''} data-fold="waiting"><summary>${icon('chev')}Waiting for data <small>${waiting.length} ${plural(waiting.length, 'check')}</small></summary><div class="sheet">`
         + waiting.map(m => {
+          /* held back because a reading it measures has not moved: a dead sensor or a wrong identifier, not a verdict */
+          if (m.stuck) return `<article class="finding compact wide">${lamp('nodata')}<h3>${esc(m.title)}</h3><p class="say">${esc(m.text)}</p></article>`;
           const seen = m.seen_s > 0 ? `${dur(m.seen_s)} so far.` : 'None yet on this drive.';
           return `<article class="finding compact wide">${lamp('nodata')}<h3>${esc(m.title)}</h3><p class="say">Needs ${dur(m.need_s)} of ${esc(m.needs || 'the right driving conditions')}. ${seen}</p></article>`;
         }).join('') + '</div></details>';
@@ -554,14 +556,25 @@ const Health = {
     }
     const tests = t.tests || [];
     if (tests.length) {
-      const near = x => x.passed && x.max > x.min && Math.min(x.value - x.min, x.max - x.value) / (x.max - x.min) < 0.1;
+      /* The device says which limits are real ("allowed 0 to 65535" limits nothing) and whether a result is
+         near one; results from older firmware fall back to the plain distance from either end. */
+      const near = x => x.close != null ? x.close : x.passed && x.max > x.min && Math.min(x.value - x.min, x.max - x.value) / (x.max - x.min) < 0.1;
+      const unit = x => x.unit === '°' ? '°' : x.unit ? ' ' + esc(x.unit) : '';
+      const allowed = x => {
+        const l = x.limits || 'both';
+        if (l === 'none') return 'no limit set';
+        if (l === 'min') return `at least ${sig3(x.min)}${unit(x)}`;
+        if (l === 'max') return `at most ${sig3(x.max)}${unit(x)}`;
+        return `allowed ${sig3(x.min)} to ${sig3(x.max)}`;
+      };
       const failed = tests.filter(x => !x.passed), close = tests.filter(near);
       const head = failed.length ? `${failed.length} failed` : close.length ? `${close.length} close to the limit` : 'all passed';
       const row = x => {
         const span = x.max - x.min, pos = span > 0 ? Math.max(0, Math.min(100, 100 * (x.value - x.min) / span)) : 50;
         const st = !x.passed ? 'warning' : near(x) ? 'advisory' : 'ok';
-        return `<article class="finding compact wide">${lamp(st)}<h3>${esc(x.name)}</h3><p class="say">${sig3(x.value)}${x.unit === '°' ? '°' : x.unit ? ' ' + esc(x.unit) : ''}, allowed ${sig3(x.min)} to ${sig3(x.max)}${!x.passed ? '. Failed.' : near(x) ? '. Passing, but close to the limit.' : ''}</p>
-          <div class="st-bar" aria-hidden="true"><i style="left:${pos.toFixed(1)}%"></i></div></article>`;
+        const bar = (x.limits || 'both') === 'both' ? `<div class="st-bar" aria-hidden="true"><i style="left:${pos.toFixed(1)}%"></i></div>` : '';
+        return `<article class="finding compact wide">${lamp(st)}<h3>${esc(x.name)}</h3><p class="say">${sig3(x.value)}${unit(x)}, ${allowed(x)}${!x.passed ? '. Failed.' : near(x) ? '. Passing, but close to the limit.' : ''}</p>
+          ${bar}</article>`;
       };
       html += `<details class="fold"${this.open.tests || failed.length ? ' open' : ''} data-fold="tests"><summary>${icon('chev')}The car’s own tests <small>${tests.length} results, ${head}</small></summary>
         <p class="footnote">The engine computer tests parts such as the catalytic converter and oxygen sensors while you drive. A result close to its limit is often the first sign of wear, well before a warning light. Read ${known(t.read_at) ? whenIn(t.read_at) : 'on the last drive'}.</p>

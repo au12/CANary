@@ -10,12 +10,24 @@ Items move up when someone needs them; [say so in an issue](https://github.com/a
   frames, battery health and service counters; a tuned-engine setting; the discovery tool;
   readings marked when confirmed on a car.
 
+## Built, not released yet
+
+- From the Tiguan's first thirteen drives: standard readings from the engine, not whichever unit
+  answers first; readings that never change give no verdict (`"moves"`); a clock that lost its power
+  is not believed and undated drives are dated later; filler codes skipped; self-test limits judged
+  by their scaling; "no value" markers dropped; pre-ignition check; fuel used per drive; boost, rail
+  pressure, oil temperature and transmission identifiers corrected; duplicates not recorded twice;
+  wake and watchdog notes; `canary-replay`. See CHANGELOG.
+
 ## 1. The first real drive
 
-Apart from the 435i's odometer and the live readings and codes seen on its device page, CANary has only met a simulated car. Before anything else:
+The Tiguan has now recorded thirteen drives (0.3.0 and 0.4.0), and they reshaped the profile. Still to do:
 
-- Flash a WiCAN Pro and confirm the basics on the 2018 Tiguan: the car is found, the VIN picks
-  the right profile, drives are recorded and uploaded, the device sleeps and wakes.
+- Confirm on the Tiguan with the next release: every standard reading arrives from the engine, the
+  clock is dated from the phone or Glovebox, drives upload through the phone, the boost and rail
+  pressure checks give verdicts.
+- Find a live low-side fuel pressure identifier for the Gen 3B (11C8 reads 0) and the knock retard of
+  cylinders 1, 2 and 4 (only 13F4 answers, and it never reads below 1.9°, so its scaling is in doubt).
 - Go through **What this car answers** and fix the Volkswagen identifiers that are wrong or
   missing. Compare every reading with a scan tool, at idle and on a drive, and correct the
   scalings.

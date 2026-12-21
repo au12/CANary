@@ -719,6 +719,9 @@
   "misfire_c1": {
    "ref": "misfire_cyl"
   },
+  "preign_c1": {
+   "ref": "preign_cyl"
+  },
   "rough_c1": {
    "ref": "rough_cyl"
   },
@@ -730,6 +733,9 @@
   },
   "misfire_c2": {
    "ref": "misfire_cyl"
+  },
+  "preign_c2": {
+   "ref": "preign_cyl"
   },
   "rough_c2": {
    "ref": "rough_cyl"
@@ -743,6 +749,9 @@
   "misfire_c3": {
    "ref": "misfire_cyl"
   },
+  "preign_c3": {
+   "ref": "preign_cyl"
+  },
   "rough_c3": {
    "ref": "rough_cyl"
   },
@@ -754,6 +763,9 @@
   },
   "misfire_c4": {
    "ref": "misfire_cyl"
+  },
+  "preign_c4": {
+   "ref": "preign_cyl"
   },
   "rough_c4": {
    "ref": "rough_cyl"
@@ -767,6 +779,9 @@
   "misfire_c5": {
    "ref": "misfire_cyl"
   },
+  "preign_c5": {
+   "ref": "preign_cyl"
+  },
   "rough_c5": {
    "ref": "rough_cyl"
   },
@@ -778,6 +793,9 @@
   },
   "misfire_c6": {
    "ref": "misfire_cyl"
+  },
+  "preign_c6": {
+   "ref": "preign_cyl"
   },
   "rough_c6": {
    "ref": "rough_cyl"
@@ -896,10 +914,10 @@
    "what": "Misfires counted across all cylinders.",
    "normal": {
     "lo": 0,
-    "hi": 2,
+    "hi": 8,
     "basis": "max",
     "when": "over a drive",
-    "note": "A few on a cold start can be normal."
+    "note": "Many engines count over the last few thousand turns, so a handful now and then is normal."
    },
    "high": {
     "means": "Repeated misfires on one cylinder point at that cylinder's coil, plug or injector, and unburnt fuel overheats the catalytic converter.",
@@ -916,6 +934,14 @@
     ],
     "urgency": "A flashing check engine light means misfires bad enough to damage the converter: drive gently and have it seen soon."
    }
+  },
+  "preign_cyl": {
+   "what": "How many pre-ignition events the engine computer has counted on this cylinder over the engine's life. Pre-ignition is the fuel and air lighting before the spark, usually at heavy throttle and low engine speed.",
+   "extra": "The count only ever goes up. What matters is whether it rises, and how quickly: the Pre-ignition check counts each drive's rise."
+  },
+  "preignition_count": {
+   "what": "Pre-ignition events counted across all cylinders over the engine's life.",
+   "extra": "The count only ever goes up. What matters is whether it rises, and how quickly: the Pre-ignition check counts each drive's rise."
   },
   "rough_cyl": {
    "what": "How unevenly this cylinder is running, from tiny changes in crankshaft speed as each cylinder fires. Close to zero is smooth.",
@@ -1185,6 +1211,14 @@
     "Find which cylinder is counting misfires",
     "Swap its coil with a neighbour's and see whether the misfire moves",
     "Replace the plugs if they are due"
+   ],
+   "urgency": "soon"
+  },
+  "preignition": {
+   "first": [
+    "Fill up with the highest-octane fuel sold nearby and see whether the count stops rising",
+    "Check the oil level and when the oil was last changed; use oil that meets the specification in the owner's manual",
+    "Avoid full throttle at low engine speed in a high gear: let the gearbox shift down first, especially loaded or climbing"
    ],
    "urgency": "soon"
   },

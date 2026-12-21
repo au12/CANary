@@ -29,6 +29,11 @@ add_executable(canary-sim sim/main.c sim/http_server.c)
 target_compile_options(canary-sim PRIVATE -Wall -Wextra -Wno-unused-parameter)
 target_link_libraries(canary-sim PRIVATE canary_sim)
 
+# Runs a profile's checks over a recorded drive: canary-replay LOG.cnl [--profile ID] [--alias NEW=OLD]...
+add_executable(canary-replay sim/replay.c)
+target_compile_options(canary-replay PRIVATE -Wall -Wextra -Wno-unused-parameter)
+target_link_libraries(canary-replay PRIVATE canary_sim)
+
 enable_testing()
 add_executable(canary-tests tests/test_main.c)
 target_compile_options(canary-tests PRIVATE -Wall -Wextra -Wno-unused-parameter)

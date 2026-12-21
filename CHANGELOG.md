@@ -1,5 +1,70 @@
 # Changelog
 
+## Unreleased
+
+What the first real drives taught: thirteen drives of a 2018 Tiguan, including a 480 km and a 360 km
+road trip, recorded by 0.3.0 and 0.4.0. Every drive was marked critical because of a sensor that read
+a constant 0; the transmission answered the standard requests before the engine, so a dozen standard
+readings were never asked for; the clock believed a date in 2110; and a filler in the instrument
+cluster's list showed as a trouble code. All fixed, and the profile corrected against the recordings.
+
+### Fixed
+- **Standard readings come from the engine.** When several control units answer a standard request,
+  CANary now takes the support list of the engine (the profile's `obd` unit, normally 7E8), and asks
+  only it. Before, whichever unit answered first decided: on the Tiguan the transmission, so ignition
+  timing, intake temperature, fuel trims, intake pressure, fuel level, outside temperature and more
+  were never asked for. The device log names the units that answered.
+- **A reading that never changes gives no verdict.** A reading marked `"moves": true` in its profile
+  (a live measurement: temperatures, pressures, boost) must change at least once during a drive before
+  a check measuring it counts. The Tiguan's low-side fuel pressure read 0 kPa for every second of every
+  drive (a dead identifier), which made every drive critical and would have sounded the phone's
+  critical alert on every drive. Such a check now says "Not judged: Low-side fuel pressure has not
+  changed at all this drive" (`stuck` in `GET /api/findings`). Glovebox applies the same rule.
+- **A clock that lost its power is no longer believed.** The board's clock came back with a date in
+  2110 and CANary used it, so every drive was dated a century ahead and would have stayed that way.
+  The clock is now believed only with real digits and a date between 2024 and 2040. Until the phone,
+  a browser or the server gives the time, drives are recorded undated against the clock chip's own
+  count, and dated correctly the moment the time arrives, also after restarts and sleep. Drives left
+  by older firmware with the 2110 date are dated the same way.
+- **Filler is not a trouble code.** `FFFF` in a code list (it read U3FFF in the instrument cluster,
+  on every drive, with the check engine light off) is skipped.
+- **Self-tests "close to a limit" mean it.** 25 of the Tiguan's 39 results were "close", mostly counts
+  of 0 "allowed 0 to 65535". A limit at the end of what a result's scaling can hold limits nothing, so
+  only real limits count now: 5 of the 39 are close, among them the rear oxygen sensor on both sides
+  of its window. `GET /api/selftests` gives each result's `uas`, `limits` and `close`, and the page
+  says "at most 500 ms" instead of "allowed 0 to 500".
+- **Values that mean "no value"** (all bits set, or a temperature colder than -70 °C from a raw 0
+  through a kelvin offset) are dropped instead of recorded as 3276.7 °C, 655.35 % or -273 °C.
+- The phone link is logged as such ("Phone app connected over Bluetooth"), not as Wi-Fi to "phone".
+- "Loaded what this car supports" is logged once per start, not twice.
+
+### Added
+- **Pre-ignition check (EA888 Gen 3).** The engine computer counts low-speed pre-ignition events per
+  cylinder; the new check reports each drive's rise (advisory from 1, warning above 4). The Tiguan
+  logged 5 on the first road trip and 3 on the second, against about one per 1,800 km over its life,
+  all during hard acceleration from low speed. Guide entries say what to check first.
+- **Fuel used per drive** on the EA888 from the engine computer's own fuel rate (113F), so drives
+  carry fuel used and economy. The Tiguan's matched its own per-drive total within 0.2 %.
+- **More of the Tiguan works:** manifold pressure actual and commanded (11DA, 11DD) for the boost
+  checks, rail pressure actual and commanded (159F, 11D7), barometric pressure (1509), oil
+  temperature from 11BD (11BE answered 0 or FFFF), fuel level, fuel trims, distance and warm-ups since
+  codes were cleared asked of the engine directly (F4xx). Transmission temperature tries 704E first:
+  704F read a constant 106 °C from a cold start, a stored maximum.
+- **Imported readings that repeat another one are not recorded twice.** On the Tiguan the same boost
+  figure was written twice at full rate (17 % of a 22 MB road-trip recording); a reading decoded the
+  same way from the same reply is now shown live but recorded once.
+- **Wake and watchdog notes.** After sleeping, the log says why the device woke (button, or the
+  battery voltage that woke it), and a watchdog restart says whether it caught the device asleep or
+  restarting after waking. Four such restarts in the Tiguan's log could not be told apart before.
+- The button blinks cyan three times when pressed, and pressing again while the access point is on
+  no longer logs it again.
+- `canary-replay`: runs a profile's checks over a recorded drive with the engine's own code, with
+  `--alias` for readings recorded under another id. See docs/development.md.
+
+### Changed
+- **Misfire check (EA888).** The engine's misfire total counts over its last few thousand turns, so a
+  handful now and then is normal; advisory above 8 (was 2), warning above 20 (was 12).
+
 ## v0.4.0 — 2026-12-19
 
 Setting CANary up from the Glovebox phone app gets much easier: the first phone pairs without a code,

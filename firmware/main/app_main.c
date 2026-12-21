@@ -36,6 +36,15 @@ static int64_t uptime_ms(void) { return esp_timer_get_time() / 1000; }
 /* Survives software resets but not power loss: counts boots that never got as far as "running fine". */
 static RTC_NOINIT_ATTR uint32_t s_boot_magic;
 static RTC_NOINIT_ATTR uint32_t s_unstable_boots;
+/* Notes left for the next start about how this one ended, so its log can say why it woke, or where a
+ * watchdog caught it: asleep, or restarting after waking. */
+#define SLEEP_MAGIC 0x51EE9000u
+#define WAKE_MAGIC 0x3A4E0000u
+static RTC_NOINIT_ATTR uint32_t s_sleep_note; /* SLEEP_MAGIC while asleep */
+static RTC_NOINIT_ATTR uint32_t s_wake_note;  /* WAKE_MAGIC | 1 button, | 2 voltage, set just before restarting */
+static RTC_NOINIT_ATTR float s_wake_v, s_wake_vmin;
+static int64_t s_rtc_lost; /* the clock chip's raw reading when it held no believable date, else 0 */
+static int s_led_flash;    /* half-seconds left of the "button seen" flash */
 
 static void vehicle_task(void *arg)
 {
@@ -57,6 +66,12 @@ static void sync_task(void *arg)
 
 static void set_status_led(void)
 {
+    if (s_led_flash > 0) {
+        s_led_flash--;
+        if (s_led_flash & 1) bsp_led(0, 16, 16);
+        else bsp_led(0, 0, 0);
+        return;
+    }
     if (!g_engine) {
         bsp_led(10, 0, 10); /* recovery: purple */
         return;
@@ -101,12 +116,20 @@ static void sleep_until_engine_start(const char *why)
     float vmin = bsp_vbat();
     gpio_wakeup_enable(BOARD_BUTTON, GPIO_INTR_LOW_LEVEL);
     esp_sleep_enable_gpio_wakeup();
+    s_sleep_note = SLEEP_MAGIC;
+    s_wake_note = 0;
     for (;;) {
         esp_sleep_enable_timer_wakeup(2 * 1000000ULL);
         esp_light_sleep_start();
         float v = bsp_vbat();
         if (!isnan(v) && (isnan(vmin) || v < vmin)) vmin = v;
-        if (bsp_button_pressed() || cn_power_should_wake(&cfg, v, vmin)) break;
+        bool button = bsp_button_pressed();
+        if (button || cn_power_should_wake(&cfg, v, vmin)) {
+            s_wake_note = WAKE_MAGIC | (button ? 1u : 2u);
+            s_wake_v = v;
+            s_wake_vmin = vmin;
+            break;
+        }
     }
     esp_restart();
 }
@@ -157,10 +180,12 @@ static void housekeeping_task(void *arg)
             }
         } else {
             if (was_pressed && held < 20) {
+                bool already = g_engine && g_engine->net.ap_active;
                 net_ap_enable(15);
+                s_led_flash = 6; /* three cyan blinks: the press was seen */
                 if (g_engine) {
                     g_engine->last_ui_ms = esp_timer_get_time() / 1000;
-                    cn_log(g_engine, 'i', "Button pressed: access point on for 15 minutes");
+                    if (!already) cn_log(g_engine, 'i', "Button pressed: access point on for 15 minutes");
                 }
             }
             held = 0;
@@ -246,11 +271,15 @@ void app_main(void)
         s_unstable_boots = 0;
     }
 
-    /* Clock: the battery-backed RTC first; network time refines it later. */
+    /* Clock: the battery-backed RTC first, if it holds a believable date; network time refines it later.
+     * A chip that lost its power can come back with any date (one said 2110): then the time is unknown
+     * until the phone, a browser or the server gives it, and drives are dated from the chip's count. */
     int64_t rtc;
-    if (bsp_rtc_read(&rtc) && rtc > 1700000000) {
+    if (bsp_rtc_read(&rtc)) {
         struct timeval tv = {.tv_sec = (time_t)rtc};
         settimeofday(&tv, NULL);
+    } else if (bsp_rtc_read_raw(&rtc)) {
+        s_rtc_lost = rtc;
     }
 
     net_init();
@@ -278,8 +307,25 @@ void app_main(void)
         return;
     }
     esp_reset_reason_t rr = esp_reset_reason();
-    if (rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT || rr == ESP_RST_BROWNOUT)
+    bool woke = (s_wake_note & 0xFFFF0000u) == WAKE_MAGIC, slept = s_sleep_note == SLEEP_MAGIC;
+    bool watchdog = rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT;
+    if (woke && (s_wake_note & 1u))
+        cn_log(g_engine, 'i', "Woke from sleep: button pressed");
+    else if (woke)
+        cn_log(g_engine, 'i', "Woke from sleep: battery at %.2f V (lowest while asleep %.2f V)", (double)s_wake_v, (double)s_wake_vmin);
+    if (watchdog && woke)
+        cn_log(g_engine, 'w', "The restart after waking hung and the watchdog finished it (reset reason %d)", (int)rr);
+    else if (watchdog && slept)
+        cn_log(g_engine, 'e', "The watchdog restarted the device while it was asleep (reset reason %d)", (int)rr);
+    else if (rr == ESP_RST_PANIC || watchdog || rr == ESP_RST_BROWNOUT)
         cn_log(g_engine, 'e', "Previous run ended abnormally (reset reason %d)", (int)rr);
+    s_sleep_note = 0;
+    s_wake_note = 0;
+    if (s_rtc_lost) {
+        char when[24];
+        cn_iso8601(s_rtc_lost, when);
+        cn_log(g_engine, 'w', "The clock had lost the time (it said %.10s); drives are dated once the phone, a browser or Glovebox gives it", when);
+    }
     if (!sd_mounted()) cn_log(g_engine, 'i', flash_mounted() ? "No SD card: drives are kept in the device's own storage until they are uploaded"
                                                               : "No SD card: trips are analysed but not recorded");
     if (bsp_chip_version()[0]) cn_log(g_engine, 'i', "OBD chip %s (idle; CANary uses the direct CAN connection)", bsp_chip_version());

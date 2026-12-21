@@ -272,6 +272,12 @@ static void api_findings(cn_engine *e, cn_api_resp *r)
         cn_monitor *m = &p->monitors[i];
         char text[220];
         cn_monitor_text(m, text, sizeof(text));
+        /* waiting only because a reading it measures has sat on one figure for the whole drive so far */
+        bool stuck = m->enabled && m->status == CN_SEV_NODATA && m->stuck_sig >= 0 && m->stuck_sig < p->nsignals &&
+                     m->stuck_s >= m->min_time_s;
+        if (stuck)
+            snprintf(text, sizeof(text), "Not judged: %s has not changed at all this drive, which a working sensor would.",
+                     p->signals[m->stuck_sig].name);
         cn_jw_obj(&w);
         cn_jw_kstr(&w, "id", m->id);
         cn_jw_kstr(&w, "title", m->title);
@@ -293,6 +299,7 @@ static void api_findings(cn_engine *e, cn_api_resp *r)
             cn_jw_kstr(&w, "why", m->why_disabled);
         else if (m->unavailable)
             cn_jw_kstr(&w, "why", m->missing);
+        if (stuck) cn_jw_kstr(&w, "stuck", p->signals[m->stuck_sig].id);
         cn_jw_key(&w, "causes");
         cn_jw_arr(&w);
         char *const *causes;
@@ -772,12 +779,8 @@ static void api_time(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
         unlock(e);
     }
     if (cJSON_IsNumber(u) && u->valuedouble > 1700000000 && u->valuedouble < 4e9 && e->pf.set_wall_s) {
-        int64_t wall = e->pf.wall_s(e->pf.ctx), browser = (int64_t)u->valuedouble;
-        /* a browser clock is good enough to start with; a server clock will refine it */
-        if (wall < 1700000000) {
-            e->pf.set_wall_s(e->pf.ctx, browser);
-            cn_log(e, 'i', "Clock set from the browser");
-        }
+        /* a browser or phone clock is good enough to start with; a server clock will refine it */
+        if (e->pf.wall_s(e->pf.ctx) <= 0) cn_engine_set_clock(e, (int64_t)u->valuedouble, req->phone_app ? "the phone" : "the browser");
     }
     cJSON_Delete(d);
     if (tz_changed) cn_engine_save_config(e);

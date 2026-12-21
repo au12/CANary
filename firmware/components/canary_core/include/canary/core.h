@@ -140,7 +140,17 @@ typedef struct cn_platform {
                    int timeout_ms, uint32_t *resp_id);
     int (*request_multi)(void *ctx, const void *addr, const uint8_t *req, int req_len, void *out, int max,
                          int timeout_ms);
+    /* Optional: a clock that keeps counting through restarts and sleep but may never have been set (the
+     * board's real-time clock after it lost power). Drives recorded before the real time is known are
+     * dated from it once the time arrives (cn_trips_redate). 0 when there is no such clock. */
+    int64_t (*rel_s)(void *ctx);
 } cn_platform;
+
+/* The clock is believed only between these (2024-01-01 and 2040-01-01, UTC). A real-time clock that lost
+ * its power can come back with any date at all; one device's said 2110. */
+#define CN_TIME_MIN 1704067200LL
+#define CN_TIME_MAX 2208988800LL
+static inline bool cn_time_plausible(int64_t t) { return t >= CN_TIME_MIN && t < CN_TIME_MAX; }
 
 /* ───────────────────────────── ISO-TP ───────────────────────────── */
 
@@ -206,6 +216,9 @@ int cn_dtc_parse_obd(const uint8_t *resp, int len, uint8_t kind, uint32_t src, c
 int cn_dtc_parse_uds(const uint8_t *resp, int len, uint32_t src, uint8_t ecu, cn_dtc *out, int max);
 /* Extract bits (MSB-first numbering) from a payload. Returns false when out of range. */
 bool cn_extract_bits(const uint8_t *data, int data_len, int bit, int nbits, bool sign, bool lsb, double *out);
+/* True for a raw value that is a control unit's "no value" marker (all bits set; for a signed figure, the
+ * largest or smallest number). Only for readings of 8 to 32 bits. */
+bool cn_raw_unavailable(double raw, int nbits, bool sign);
 
 /* ───────────────────────────── expressions ───────────────────────────── */
 
@@ -293,6 +306,8 @@ typedef struct {
     char service_name[32];
     uint8_t service_measures; /* 1 distance left (km), 2 days left */
     bool verified;            /* the profile names cars this reading was confirmed on */
+    bool moves;               /* "moves": true: a live measurement that cannot sit on one exact value for a whole
+                                 drive; a check measuring it waits until it has changed (see cn_monitors_tick) */
     bool has_range;
     double lo, hi; /* plausibility range; outside is discarded */
     cn_source src[CN_MAX_SRC];
@@ -304,9 +319,15 @@ typedef struct {
     double sum, vmin, vmax;
     float hist[CN_HIST];
     uint8_t hist_n, hist_head;
+    bool twin;        /* an imported reading decoded exactly like a reading listed before it, from the same reply:
+                         kept for the live view, left out of recordings (a 2018 Tiguan's boost was written twice) */
     bool logged;      /* written to the current trip's log at least once */
     double log_value; /* the value last written, and when */
     int64_t log_t;
+    /* "moves": the first value seen this drive (as recorded, to six significant digits) and whether a
+       different one has been seen since. Reset with the checks at the start of each drive. */
+    bool mv_has, mv_moved;
+    double mv_first;
 } cn_signal;
 
 typedef struct {
@@ -354,6 +375,10 @@ typedef struct {
     char why_disabled[48];
     bool unavailable;        /* a signal it needs is not reported by this car */
     char missing[CN_ID_LEN]; /* that signal */
+    int16_t mv[4];           /* signals with "moves" that its value reads directly */
+    uint8_t nmv;
+    float stuck_s;           /* time its conditions held while one of those had not changed yet this drive */
+    int16_t stuck_sig;       /* which one, -1 none */
     /* accumulators (reset per trip) */
     uint32_t n, n_true, edges, gate_run;
     bool prev_true, reached;
@@ -462,6 +487,7 @@ typedef struct {
     uint8_t nfindings;  /* findings above ok */
     bool raw_deleted;
     int64_t end_mono;   /* this boot only: lets a trip recorded before the clock was set be dated later */
+    int64_t start_rel;  /* undated drive: its start on the platform's relative clock (rel_s), 0 = unknown */
 } cn_trip_info;
 
 #define CN_TRIP_CACHE 240
@@ -469,7 +495,7 @@ typedef struct {
 typedef struct {
     bool active;
     char id[36];
-    int64_t start_mono, start_wall;
+    int64_t start_mono, start_wall, start_rel;
     FILE *f;
     char path[160];
     uint32_t samples;
@@ -485,6 +511,7 @@ typedef struct {
 
 typedef struct {
     bool connected;
+    bool via_phone; /* no Wi-Fi: the phone app's Bluetooth link carries uploads */
     char ssid[33];
     char ip[20];
     int rssi;
@@ -580,6 +607,9 @@ typedef struct cn_engine {
     bool vin_tried;
     uint32_t pid_support[7]; /* mode 01 bitmaps for 0x01-0xE0 */
     bool pid_support_known;
+    uint32_t obd_rx;          /* the unit whose bitmaps those are (the engine, normally 7E8); standard readings ask it */
+    uint32_t obd_seen[4];     /* every unit that answered 01 00, for the log */
+    int obd_nseen, support_logged;
     int rpm_sig, speed_sig, odo_sig, fuel_rate_sig, fuel_level_sig;
     double fuel_last; /* fuel level at the end of the last drive (%), NAN when unknown */
     int probe_pending;
@@ -688,6 +718,11 @@ void cn_json_service(cn_engine *e, cn_jw *w);
 char *cn_sync_checkin_json(cn_engine *e); /* the check-in body; the caller frees it */
 void cn_json_frame(const cn_freeze *f, cn_jw *w);
 const char *cn_mid_name(uint8_t mid, char *buf, size_t n);
+/* Which of a self-test's limits are real (bit 0 the lower, bit 1 the upper): a limit at the end of what
+ * the result's scaling can hold is no limit at all (a misfire count allowed 0 to 65535). *close is set when
+ * the result passes but sits near a real limit: within 10 % of the span between two real limits, or
+ * within 10 % of the only one's own size. */
+int cn_selftest_limits(const cn_selftest *t, bool *close);
 
 /* signals / monitors */
 void cn_signal_update(cn_engine *e, int idx, double value, int64_t now_ms);
@@ -718,6 +753,12 @@ void cn_trips_retention(cn_engine *e);
 char *cn_trip_path(cn_engine *e, const char *trip_id, const char *ext);
 int cn_trip_mark_uploaded(cn_engine *e, const char *trip_id, uint64_t bytes, bool complete);
 void cn_trips_fix_clock(cn_engine *e); /* call once the wall clock becomes known */
+/* Dates the drives recorded before the real time was known. rel_before is the platform's relative clock
+ * (rel_s) read just before the real time was set, 0 if unknown; wall_now the real time now. */
+void cn_trips_redate(cn_engine *e, int64_t rel_before, int64_t wall_now);
+/* Sets the clock from a source that knows the real time (server, phone, browser, network time) and dates
+   any drives recorded before it. Returns true when the clock changed. */
+bool cn_engine_set_clock(cn_engine *e, int64_t unix_s, const char *source);
 
 /* ───────────────────────────── HTTP API ───────────────────────────── */
 

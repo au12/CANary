@@ -25,6 +25,10 @@ typedef struct {
     double cat_wear;        /* the catalyst self-test result creeps toward its limit by this much (0..0.6) */
     double weak_battery;    /* extra volts the battery sags while cranking (1.2 = a tired battery) */
     double wear_per_day;    /* faults grow by this fraction per simulated day (0.03 = 3 % a day) */
+    bool tcm_first;         /* the transmission answers standard requests before the engine (a 2018 Tiguan's did) */
+    bool lp_sensor_dead;    /* the low-side fuel pressure identifier answers a constant 0 */
+    bool filler_dtc;        /* the instrument cluster lists FFFF3C as a code on every sweep (it read U3FFF) */
+    double preign_per_hour; /* pre-ignition events per hour of hard driving at low engine speed, cylinder 4 */
 } simcar_cfg;
 
 typedef struct simcar simcar;

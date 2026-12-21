@@ -48,6 +48,23 @@ build-host/canary-sim --scenario worn --days 14 --wear 2.5 --tz -300 \
     --glovebox http://localhost:8080 --vehicle 1
 ```
 
+## Replaying a real drive
+
+`canary-replay` runs a profile's checks over a recording with the engine's own check and expression
+code: what would these checks have said about that drive? Useful when correcting a profile against
+real recordings.
+
+```
+build-host/canary-replay /path/to/<id>.cnl --profiles profiles
+build-host/canary-replay /path/to/<id>.cnl --profile vw-tiguan-mk2 \
+    --alias oil_temp=eot_ecm --alias fuel_rate=fuel_cons --alias boost_target=int_manifold_p_cmd*0.1
+```
+
+The profile defaults to the one named in the recording. `--alias NEW=OLD[*FACTOR]` takes a reading
+the profile now has under a new id from the recording's old one. `--tuned` uses the tuned limits;
+`--json` prints a machine-readable result. A check held back by a reading that never moved shows as
+`stuck`.
+
 ## Soak test
 
 `canary-soak [days]` runs months of ordinary use in virtual time in a couple of minutes: daily

@@ -316,6 +316,23 @@ bad:
 
 static char *dupstr(const char *s) { return s ? strdup(s) : NULL; }
 
+/* A check measuring a reading marked "moves" waits until that reading has changed during the drive:
+ * a sensor stuck on one figure (or an identifier that answers with a constant) must not produce a
+ * verdict. Only readings the value refers to directly count, so Glovebox can do the same from a recording. */
+typedef struct {
+    cn_profile *p;
+    cn_monitor *m;
+} moves_ctx;
+
+static void note_moves_in(void *ctx, int var)
+{
+    moves_ctx *c = ctx;
+    if (var < 0 || var >= c->p->nsignals || !c->p->signals[var].moves) return;
+    for (int i = 0; i < c->m->nmv; i++)
+        if (c->m->mv[i] == var) return;
+    if (c->m->nmv < (int)(sizeof(c->m->mv) / sizeof(c->m->mv[0]))) c->m->mv[c->m->nmv++] = (int16_t)var;
+}
+
 static bool build(cn_profile *p, const cJSON *doc, char *err, size_t err_len)
 {
     const cJSON *it;
@@ -404,6 +421,7 @@ static bool build(cn_profile *p, const cJSON *doc, char *err, size_t err_len)
         }
         const cJSON *ver = cJSON_GetObjectItemCaseSensitive(it, "verified");
         s->verified = cJSON_IsArray(ver) && cJSON_GetArraySize(ver) > 0;
+        s->moves = jbool(it, "moves", false) && s->log; /* only recorded readings: Glovebox judges from the recording */
         s->active = -1;
         const cJSON *lo = cJSON_GetObjectItemCaseSensitive(it, "min"), *hi = cJSON_GetObjectItemCaseSensitive(it, "max");
         if (cJSON_IsNumber(lo) || cJSON_IsNumber(hi)) {
@@ -515,6 +533,11 @@ static bool build(cn_profile *p, const cJSON *doc, char *err, size_t err_len)
         }
         if (!m->enabled) cn_strlcpy(m->why_disabled, e2, sizeof(m->why_disabled));
         m->status = CN_SEV_NODATA;
+        m->stuck_sig = -1;
+        if (m->value) {
+            moves_ctx mc = {p, m};
+            cn_expr_vars(m->value, note_moves_in, &mc);
+        }
     }
     return true;
 }

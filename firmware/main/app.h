@@ -16,7 +16,11 @@ void bsp_init(void);
 float bsp_vbat(void);
 bool bsp_button_pressed(void);
 void bsp_led(uint8_t r, uint8_t g, uint8_t b);
+/* The clock chip's date as Unix seconds. bsp_rtc_read is strict (a real date, kept since 2024: believed);
+ * bsp_rtc_read_raw reads whatever the chip counts, even after it lost power and came back with a date
+ * like 2110, which still serves to date drives relative to each other (cn_platform.rel_s). */
 bool bsp_rtc_read(int64_t *unix_s);
+bool bsp_rtc_read_raw(int64_t *unix_s);
 void bsp_rtc_write(int64_t unix_s);
 void bsp_chip_init(void);
 void bsp_chip_sleep(void);

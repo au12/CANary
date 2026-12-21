@@ -11,6 +11,13 @@
    "id": "boost_actual",
    "src": [
     {
+     "uds": "11DA",
+     "ecu": "engine",
+     "len": 16,
+     "mul": 5,
+     "div": 640
+    },
+    {
      "uds": "202A",
      "ecu": "engine",
      "len": 16,
@@ -33,6 +40,13 @@
   {
    "id": "boost_target",
    "src": [
+    {
+     "uds": "11DD",
+     "ecu": "engine",
+     "len": 16,
+     "mul": 5,
+     "div": 640
+    },
     {
      "uds": "2029",
      "ecu": "engine",
@@ -90,6 +104,20 @@
   {
    "id": "oil_temp",
    "src": [
+    {
+     "uds": "11BD",
+     "ecu": "engine",
+     "len": 16,
+     "div": 10,
+     "add": -273.1
+    },
+    {
+     "uds": "15B7",
+     "ecu": "engine",
+     "len": 16,
+     "div": 10,
+     "add": -273.1
+    },
     {
      "uds": "202F",
      "ecu": "engine",
@@ -288,11 +316,6 @@
      "uds": "291E",
      "ecu": "engine",
      "len": 16
-    },
-    {
-     "uds": "1150",
-     "ecu": "engine",
-     "len": 16
     }
    ]
   },
@@ -306,11 +329,6 @@
    "src": [
     {
      "uds": "291F",
-     "ecu": "engine",
-     "len": 16
-    },
-    {
-     "uds": "1151",
      "ecu": "engine",
      "len": 16
     }
@@ -491,6 +509,12 @@
    "id": "rail_pressure",
    "src": [
     {
+     "uds": "159F",
+     "ecu": "engine",
+     "len": 16,
+     "mul": 0.5
+    },
+    {
      "uds": "2027",
      "ecu": "engine",
      "len": 16,
@@ -513,6 +537,12 @@
    "rate": "fast",
    "dec": 0,
    "src": [
+    {
+     "uds": "11D7",
+     "ecu": "engine",
+     "len": 16,
+     "mul": 0.5
+    },
     {
      "uds": "116A",
      "ecu": "engine",
@@ -549,7 +579,8 @@
      "len": 16,
      "div": 10
     }
-   ]
+   ],
+   "moves": true
   },
   {
    "id": "lp_fuel_pressure_target",
@@ -605,6 +636,180 @@
      "len": 16,
      "sign": true,
      "div": 250
+    }
+   ]
+  },
+  {
+   "id": "baro",
+   "src": [
+    {
+     "uds": "1509",
+     "ecu": "engine",
+     "len": 16,
+     "mul": 39,
+     "div": 10000
+    }
+   ]
+  },
+  {
+   "id": "fuel_rate",
+   "src": [
+    {
+     "uds": "113F",
+     "ecu": "engine",
+     "len": 16,
+     "div": 100
+    }
+   ]
+  },
+  {
+   "id": "stft_b1",
+   "src": [
+    {
+     "uds": "F406",
+     "ecu": "engine",
+     "mul": 25,
+     "div": 32,
+     "add": -100
+    }
+   ]
+  },
+  {
+   "id": "ltft_b1",
+   "src": [
+    {
+     "uds": "F407",
+     "ecu": "engine",
+     "mul": 25,
+     "div": 32,
+     "add": -100
+    }
+   ]
+  },
+  {
+   "id": "fuel_level",
+   "src": [
+    {
+     "uds": "F42F",
+     "ecu": "engine",
+     "mul": 100,
+     "div": 255
+    }
+   ]
+  },
+  {
+   "id": "clr_dist",
+   "src": [
+    {
+     "uds": "F431",
+     "ecu": "engine",
+     "len": 16
+    }
+   ]
+  },
+  {
+   "id": "warmups",
+   "src": [
+    {
+     "uds": "F430",
+     "ecu": "engine"
+    }
+   ]
+  },
+  {
+   "id": "run_time",
+   "src": [
+    {
+     "uds": "F41F",
+     "ecu": "engine",
+     "len": 16
+    }
+   ]
+  },
+  {
+   "id": "mil_dist",
+   "src": [
+    {
+     "uds": "F421",
+     "ecu": "engine",
+     "len": 16
+    }
+   ]
+  },
+  {
+   "id": "preign_c1",
+   "name": "Pre-ignition events, cylinder 1",
+   "unit": "",
+   "group": "ignition",
+   "rate": "slow",
+   "dec": 0,
+   "about": "How many times the engine computer has seen this cylinder's charge ignite before the spark (low-speed pre-ignition). It only ever counts up.",
+   "src": [
+    {
+     "uds": "1715",
+     "ecu": "engine",
+     "len": 16
+    }
+   ]
+  },
+  {
+   "id": "preign_c2",
+   "name": "Pre-ignition events, cylinder 2",
+   "unit": "",
+   "group": "ignition",
+   "rate": "slow",
+   "dec": 0,
+   "about": "How many times the engine computer has seen this cylinder's charge ignite before the spark (low-speed pre-ignition). It only ever counts up.",
+   "src": [
+    {
+     "uds": "1718",
+     "ecu": "engine",
+     "len": 16
+    }
+   ]
+  },
+  {
+   "id": "preign_c3",
+   "name": "Pre-ignition events, cylinder 3",
+   "unit": "",
+   "group": "ignition",
+   "rate": "slow",
+   "dec": 0,
+   "about": "How many times the engine computer has seen this cylinder's charge ignite before the spark (low-speed pre-ignition). It only ever counts up.",
+   "src": [
+    {
+     "uds": "1716",
+     "ecu": "engine",
+     "len": 16
+    }
+   ]
+  },
+  {
+   "id": "preign_c4",
+   "name": "Pre-ignition events, cylinder 4",
+   "unit": "",
+   "group": "ignition",
+   "rate": "slow",
+   "dec": 0,
+   "about": "How many times the engine computer has seen this cylinder's charge ignite before the spark (low-speed pre-ignition). It only ever counts up.",
+   "src": [
+    {
+     "uds": "1717",
+     "ecu": "engine",
+     "len": 16
+    }
+   ]
+  },
+  {
+   "id": "preignition_count",
+   "name": "Pre-ignition events, all cylinders",
+   "unit": "",
+   "group": "ignition",
+   "rate": "slow",
+   "dec": 0,
+   "src": [
+    {
+     "calc": "preign_c1 + preign_c2 + preign_c3 + preign_c4"
     }
    ]
   }
@@ -715,16 +920,16 @@
     },
     {
      "severity": "warning",
-     "gt": 12
+     "gt": 20
     },
     {
      "severity": "advisory",
-     "gt": 2
+     "gt": 8
     }
    ],
-   "summary": "The engine counted up to {value} misfires.",
-   "ok": "No misfires counted.",
-   "detail": "Misfires send unburned fuel into the catalyst. A flashing check-engine light means stop driving hard now.",
+   "summary": "The engine counted up to {value} misfires in a short stretch of driving.",
+   "ok": "Misfires stay low (at most {value} in a short stretch).",
+   "detail": "The engine computer keeps a running count of misfires over the last few thousand engine turns. A few now and then are normal on any engine; a count that climbs means one cylinder is not burning its charge. Misfires send unburnt fuel into the catalytic converter, and a flashing check-engine light means stop driving hard now.",
    "causes": [
     "Ignition coil or spark plug",
     "Injector",
@@ -893,6 +1098,38 @@
     "In-tank fuel pump",
     "Fuel pump control module",
     "Clogged fuel filter"
+   ]
+  },
+  {
+   "id": "preignition",
+   "title": "Pre-ignition",
+   "alert": "Pre-ignition events this drive",
+   "category": "Ignition",
+   "when": "rpm > 400",
+   "needs": "the engine running",
+   "value": "preignition_count",
+   "stat": "delta",
+   "min_time_s": 60,
+   "unit": "",
+   "dec": 0,
+   "levels": [
+    {
+     "severity": "warning",
+     "gt": 4
+    },
+    {
+     "severity": "advisory",
+     "gt": 0
+    }
+   ],
+   "summary": "The engine computer counted {value} pre-ignition events this drive.",
+   "ok": "No pre-ignition events this drive.",
+   "detail": "Pre-ignition is the fuel and air in a cylinder lighting before the spark, usually under heavy throttle at low engine speed: pulling away hard, merging, or climbing in a high gear. The engine computer counts every event and protects the engine by enriching the mixture and pulling timing for a while. An occasional event happens to any small turbocharged engine; several in one drive, or a count that keeps rising, is worth acting on, because repeated pre-ignition can crack pistons and ring lands.",
+   "causes": [
+    "Fuel of a lower octane than the engine needs for hard driving",
+    "Engine oil that is old, low, or does not meet the specification in the owner's manual (newer oils resist pre-ignition better)",
+    "Carbon deposits in the combustion chambers",
+    "Full throttle at low engine speed in a high gear (lugging), heavily loaded or towing"
    ]
   }
  ]

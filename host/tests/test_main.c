@@ -224,7 +224,20 @@ static void test_profiles(void)
     CHECK(s->nsrc == 5 && s->src[0].kind == CN_SRC_UDS && s->src[0].code == 0x22B8 && s->src[1].code == 0x2203 && s->src[4].kind == CN_SRC_OBD && s->src[4].code == 0xA6);
     CHECK(!strcmp(t->ecus[s->src[0].ecu].id, "cluster") && t->ecus[s->src[0].ecu].tx == 0x714 && t->ecus[s->src[0].ecu].rx == 0x77E);
     int ba = cn_profile_signal_index(t, "boost_actual");
-    CHECK(ba >= 0 && t->signals[ba].src[0].code == 0x202A && !strcmp(t->signals[ba].name, "Boost pressure (actual, absolute)"));
+    /* manifold pressure first (what a Gen 3B answers), then the Gen 3 identifiers */
+    CHECK(ba >= 0 && t->signals[ba].src[0].code == 0x11DA && t->signals[ba].src[1].code == 0x202A &&
+          !strcmp(t->signals[ba].name, "Boost pressure (actual, absolute)"));
+    CHECK(t->signals[ba].moves && !t->signals[cn_profile_signal_index(t, "coolant_temp")].moves);
+    /* a check measuring moving readings knows which ones */
+    for (int i = 0; i < t->nmonitors; i++) {
+        cn_monitor *m = &t->monitors[i];
+        if (!strcmp(m->id, "lp_fuel_low")) CHECK(m->nmv == 1 && !strcmp(t->signals[m->mv[0]].id, "lp_fuel_pressure"));
+        if (!strcmp(m->id, "boost_under_target")) CHECK(m->nmv == 1 && !strcmp(t->signals[m->mv[0]].id, "boost_actual"));
+        if (!strcmp(m->id, "coolant_overheat")) CHECK(m->nmv == 0);
+        if (!strcmp(m->id, "trans_temp_high")) CHECK(m->nmv == 1);
+    }
+    int tt = cn_profile_signal_index(t, "trans_temp");
+    CHECK(tt >= 0 && t->signals[tt].nsrc == 2 && t->signals[tt].src[0].code == 0x704E); /* 704F is a stored maximum */
     for (int i = 0; i < t->nmonitors; i++) {
         if (!t->monitors[i].enabled) printf("  monitor %s disabled: %s\n", t->monitors[i].id, t->monitors[i].why_disabled);
         CHECK(t->monitors[i].enabled);
@@ -306,8 +319,9 @@ static void test_monitor_math(void)
         if (!strcmp(m->id, "charging_low")) chg = m;
     }
     CHECK(under && warm && lean && chg);
-    CHECK(under->n == 80 && under->has_result);
-    CHECK_NEAR(under->result, 25, 0.01); /* p90 of forty 25s and forty 1s */
+    /* boost_actual "moves": nothing counts until it first changes (tick 4); then the 2 s settle runs (ticks 4-7) */
+    CHECK(under->n == 76 && under->has_result);
+    CHECK_NEAR(under->result, 25, 0.01); /* p90 of thirty-six 25s and forty 1s */
     CHECK(under->status == CN_SEV_WARNING);
     char text[200];
     cn_monitor_text(under, text, sizeof(text));
@@ -1278,6 +1292,182 @@ static void test_clock_and_errors(void)
     free(full);
 }
 
+/* ───────────── what the first real drives taught (a 2018 Tiguan, December 2026) ───────────── */
+
+static bool logged(cn_engine *e, const char *text)
+{
+    for (int i = 0; i < e->ev_count; i++) {
+        int k = (e->ev_head - 1 - i + CN_EVENTS) % CN_EVENTS;
+        if (strstr(e->events[k].text, text)) return true;
+    }
+    return false;
+}
+
+static void test_real_car_lessons(void)
+{
+    g_test = "no-value markers";
+    CHECK(cn_raw_unavailable(255, 8, false) && cn_raw_unavailable(65535, 16, false) && cn_raw_unavailable(4294967295.0, 32, false));
+    CHECK(cn_raw_unavailable(32767, 16, true) && cn_raw_unavailable(-32768, 16, true) && cn_raw_unavailable(127, 8, true));
+    CHECK(!cn_raw_unavailable(254, 8, false) && !cn_raw_unavailable(65534, 16, false) && !cn_raw_unavailable(-200, 16, true));
+    CHECK(!cn_raw_unavailable(1, 1, false) && !cn_raw_unavailable(15, 4, false)); /* flags and small fields keep every value */
+
+    g_test = "filler codes";
+    cn_dtc d[8];
+    /* the Tiguan's instrument cluster: FF FF 3C, status 08, next to a real code */
+    uint8_t cl[] = {0x59, 0x02, 0xFF, 0xFF, 0xFF, 0x3C, 0x08, 0xC1, 0x23, 0x4A, 0x09};
+    CHECK(cn_dtc_parse_uds(cl, sizeof(cl), 0x77E, 6, d, 8) == 1 && !strcmp(d[0].code, "U0123"));
+    uint8_t m03[] = {0x43, 0x02, 0xFF, 0xFF, 0x01, 0x71};
+    CHECK(cn_dtc_parse_obd(m03, sizeof(m03), CN_DTC_STORED, 0x7E8, d, 8) == 1 && !strcmp(d[0].code, "P0171"));
+
+    g_test = "self-test limits";
+    /* results as the Tiguan's engine computer reported them */
+    struct { uint8_t uas; double v, lo, hi; int real; bool close; } st[] = {
+        {0x24, 1, 0, 65535, 0, false},               /* misfire count, "allowed 0 to 65535": no limit at all */
+        {0x10, 20, 0, 500, 2, false},                /* oxygen sensor response time: only the upper limit counts */
+        {0x0A, 0.2916, 0, 0.3001, 2, true},          /* rear oxygen sensor lean voltage, just under its limit */
+        {0x0A, 0.8528, 0.8491, 1.2493, 3, true},     /* and its rich voltage, just over */
+        {0x2F, 262.79, 100, 655.35, 1, false},       /* catalyst: well above the minimum */
+        {0x16, 785.7, 725.1, 6513.5, 1, true},       /* heater temperature, 8 % above its only limit */
+        {0x2F, 0.71, 0, 0.75, 2, true},              /* a ratio 5 % under its maximum */
+        {0x9C, -22.72, -22.91, -17.91, 3, true},     /* cam timing at a stop, 0.19 deg inside a 5 deg window */
+        {0x9C, -23.3, -31.25, -15.25, 3, false},
+        {0x3E, 0, 0, 0.17, 2, false},                /* evaporative leak: none */
+    };
+    for (size_t i = 0; i < sizeof(st) / sizeof(st[0]); i++) {
+        cn_selftest t = {.uas = st[i].uas, .value = st[i].v, .min = st[i].lo, .max = st[i].hi};
+        bool near;
+        int real = cn_selftest_limits(&t, &near);
+        if (real != st[i].real || near != st[i].close) printf("  self-test %zu: limits %d close %d\n", i, real, near);
+        CHECK(real == st[i].real && near == st[i].close);
+    }
+
+    g_test = "standard readings from the engine";
+    simcar_cfg c1 = {.tcm_first = true};
+    rig r;
+    rig_start(&r, "tcmfirst", &c1, 12, true);
+    rig_run(&r, 200, true);
+    CHECK(r.e->vs == CN_VS_RUN && r.e->obd_rx == 0x7E8);
+    CHECK(r.e->pid_support[0] & (1u << (32 - 0x0E))); /* the engine's bitmap: timing advance is there */
+    CHECK(sig(r.e, "timing_advance")->valid && sig(r.e, "intake_air_temp")->valid && sig(r.e, "fuel_level")->valid);
+    CHECK(logged(r.e, "answered by 7E9, 7E8; readings come from 7E8"));
+    rig_stop(&r);
+
+    g_test = "a reading that never moves";
+    simcar_cfg c2 = {.lp_sensor_dead = true, .filler_dtc = true};
+    rig_start(&r, "lpdead", &c2, 12, true);
+    rig_run(&r, 12 * 60 - 425, true);
+    cn_monitor *lp = mon(r.e, "lp_fuel_low");
+    CHECK(sig(r.e, "lp_fuel_pressure")->valid && sig(r.e, "lp_fuel_pressure")->value == 0);
+    CHECK(lp->status == CN_SEV_NODATA && lp->n == 0 && lp->stuck_s > 60);
+    CHECK(lp->stuck_sig == cn_profile_signal_index(r.e->profile, "lp_fuel_pressure"));
+    cn_api_req fr = {.method = "GET", .path = "/api/findings"};
+    cn_api_resp fresp;
+    memset(&fresp, 0, sizeof fresp);
+    CHECK(cn_api_handle(r.e, &fr, &fresp) && fresp.body.p && strstr(fresp.body.p, "\"stuck\":\"lp_fuel_pressure\"") &&
+          strstr(fresp.body.p, "Not judged: Low-side fuel pressure has not changed"));
+    cn_buf_free(&fresp.body);
+    CHECK(r.e->ndtcs == 0); /* the cluster's filler is not a code */
+    rig_run(&r, 12 * 60 + 240, true);
+    CHECK(r.e->ntrips == 1 && r.e->trips[0].worst < CN_SEV_WARNING);
+    rig_stop(&r);
+
+    g_test = "pre-ignition";
+    simcar_cfg c3 = {.preign_per_hour = 30};
+    rig_start(&r, "preign", &c3, 12, true);
+    rig_run(&r, 12 * 60 + 240, true);
+    cn_monitor *pi = mon(r.e, "preignition");
+    if (pi && !(pi->has_result && pi->result >= 1)) printf("  preignition n=%u result=%g c4 valid=%d v=%g\n", (unsigned)pi->n, pi->result, sig(r.e, "preign_c4")->valid, sig(r.e, "preign_c4")->value);
+    CHECK(pi && pi->has_result && pi->result >= 1 && pi->status >= CN_SEV_ADVISORY);
+    rig_stop(&r);
+    rig_start(&r, "nopreign", NULL, 12, true);
+    rig_run(&r, 12 * 60 - 425, true);
+    pi = mon(r.e, "preignition");
+    CHECK(pi && pi->has_result && pi->result == 0 && pi->status == CN_SEV_OK);
+    CHECK(sig(r.e, "fuel_rate")->active == 0 && sig(r.e, "fuel_rate")->valid); /* the engine's own fuel rate (113F) */
+    rig_run(&r, 12 * 60 + 240, true);
+    CHECK(r.e->ntrips == 1 && r.e->trips[0].fuel_l > 0.3);
+
+    g_test = "the same figure twice in one reply";
+    /* the imported "eot_ecm" is 11BD with the same scaling as oil_temp: shown live, recorded once */
+    cn_signal *eot = sig(r.e, "eot_ecm"), *oil = sig(r.e, "oil_temp");
+    CHECK(eot && oil && eot->twin && !oil->twin && eot->n == 0);
+    char *lp2 = cn_trip_path(r.e, r.e->trips[0].id, "cnl");
+    char *body = cn_read_file(lp2, NULL);
+    char col_eot[16], col_oil[16];
+    snprintf(col_eot, sizeof(col_eot), " %d ", cn_profile_signal_index(r.e->profile, "eot_ecm"));
+    snprintf(col_oil, sizeof(col_oil), " %d ", cn_profile_signal_index(r.e->profile, "oil_temp"));
+    int n_eot = 0, n_oil = 0;
+    for (char *line = body; line && *line;) {
+        char *nl = strchr(line, '\n');
+        if (line[0] >= '0' && line[0] <= '9') {
+            char *sp = strchr(line, ' ');
+            if (sp && !strncmp(sp, col_eot, strlen(col_eot))) n_eot++;
+            if (sp && !strncmp(sp, col_oil, strlen(col_oil))) n_oil++;
+        }
+        line = nl ? nl + 1 : NULL;
+    }
+    CHECK(n_oil > 10 && n_eot == 0);
+    free(body);
+    free(lp2);
+    rig_stop(&r);
+
+    g_test = "a clock that lost its power";
+    rig_start(&r, "rtc2110", NULL, 12, true);
+    r.h->wall_base = 0;            /* the time is not known... */
+    r.h->rel_base = 4423230000LL;  /* ...but the clock chip counts on from a date in 2110 */
+    rig_run(&r, 60, false);
+    CHECK(r.e->trip.active && !strncmp(r.e->trip.id, "nt-", 3) && r.e->trip.start_rel > 4423230000LL);
+    int64_t vt_start = r.e->trip.start_rel - 4423230000LL;
+    rig_run(&r, 12 * 60 + 30, false);
+    CHECK(r.e->ntrips == 1 && r.e->trips[0].start_wall == 0 && r.e->trips[0].start_rel == 4423230000LL + vt_start);
+    char *sp = cn_trip_path(r.e, r.e->trips[0].id, "json");
+    char *sj = cn_read_file(sp, NULL);
+    CHECK(sj && strstr(sj, "\"start\":0,\"start_rel\":"));
+    free(sj);
+    /* a drive left by older firmware with the 2110 date as its start: undated, not believed */
+    char *old = cn_trip_path(r.e, "21100302T191347Z-fd73", "json");
+    char legacy[200];
+    snprintf(legacy, sizeof(legacy), "{\"id\":\"21100302T191347Z-fd73\",\"start\":%lld,\"duration_s\":300,\"samples\":900,\"bytes\":9000}",
+             4423230000LL + 30);
+    cn_write_file(old, legacy, strlen(legacy));
+    cn_trips_scan(r.e);
+    CHECK(r.e->ntrips == 2);
+    cn_trip_info *leg = NULL;
+    for (int i = 0; i < r.e->ntrips; i++)
+        if (!strcmp(r.e->trips[i].id, "21100302T191347Z-fd73")) leg = &r.e->trips[i];
+    CHECK(leg && leg->start_wall == 0 && leg->start_rel == 4423230030LL);
+    /* home: the server's clock arrives and both drives get their real dates */
+    rig_run(&r, 12 * 60 + 200, true);
+    CHECK(r.h->wall_base != 0);
+    int64_t real0 = 1795478400; /* the fake server's clock at virtual time 0 */
+    for (int i = 0; i < r.e->ntrips; i++) {
+        cn_trip_info *ti = &r.e->trips[i];
+        if (!strcmp(ti->id, "21100302T191347Z-fd73")) CHECK_NEAR((double)ti->start_wall, (double)(real0 + 30), 2);
+        else CHECK_NEAR((double)ti->start_wall, (double)(real0 + vt_start), 2);
+        CHECK(ti->start_rel == 0);
+    }
+    CHECK(logged(r.e, "Dated 2 drives recorded before the clock was set"));
+    sj = cn_read_file(old, NULL);
+    CHECK(sj && strstr(sj, "\"start\":1795478430") && !strstr(sj, "start_rel"));
+    free(sj);
+    free(old);
+    free(sp);
+    /* the newest drive is first again */
+    CHECK(r.e->trips[0].start_wall >= r.e->trips[1].start_wall);
+    rig_stop(&r);
+
+    g_test = "phone link wording";
+    rig_start(&r, "phonelink", NULL, 12, false);
+    cn_net_status ns = {.connected = true, .via_phone = true};
+    cn_strlcpy(ns.ssid, "phone", sizeof(ns.ssid));
+    cn_net_update(r.e, &ns);
+    CHECK(logged(r.e, "Phone app connected over Bluetooth") && !logged(r.e, "Wi-Fi connected to phone"));
+    memset(&ns, 0, sizeof ns);
+    cn_net_update(r.e, &ns);
+    CHECK(logged(r.e, "Phone app disconnected"));
+    rig_stop(&r);
+}
+
 static void test_power_loss(void)
 {
     g_test = "power loss";
@@ -1343,7 +1533,7 @@ int main(void)
 {
     static void (*const tests[])(void) = {test_util, test_bits_and_dtcs, test_expr, test_profiles, test_monitor_math,
                                           test_healthy_drive, test_faulty_drive, test_generic_car, test_bmw, test_extras, test_adapter_requests, test_link, test_clock_and_errors,
-                                          test_power_loss};
+                                          test_real_car_lessons, test_power_loss};
     FILE *quiet = freopen("/dev/null", "w", stderr); /* engine log chatter */
     (void)quiet;
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {

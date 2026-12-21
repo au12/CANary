@@ -21,7 +21,21 @@
     {
       "id": "trans_temp",
       "min": -40,
-      "max": 200
+      "max": 200,
+      "moves": true,
+      "src": [
+        {
+          "uds": "704E",
+          "ecu": "trans",
+          "add": -50
+        },
+        {
+          "uds": "704F",
+          "ecu": "trans",
+          "add": -50
+        }
+      ],
+      "replace_src": true
     },
     {
       "id": "tcc_slip_abs",

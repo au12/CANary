@@ -44,12 +44,11 @@ static void after_time_sync(void)
     s_synced_s = 0;
     struct timeval now;
     gettimeofday(&now, NULL);
+    /* where the clock chip stood before it is set: drives recorded without the time are dated from it */
+    int64_t rel = 0;
+    if (!bsp_rtc_read_raw(&rel)) rel = 0;
     bsp_rtc_write(now.tv_sec);
-    if (g_engine) {
-        g_engine->pf.lock(g_engine->pf.ctx);
-        cn_trips_fix_clock(g_engine);
-        g_engine->pf.unlock(g_engine->pf.ctx);
-    }
+    if (g_engine) cn_trips_redate(g_engine, rel, now.tv_sec);
 }
 
 /* Whether any of the configured networks has ever been joined, remembered across restarts, so the
@@ -315,6 +314,7 @@ void net_poll(void)
         /* no Wi-Fi, but the phone app is connected and can carry uploads */
         bool relay = !s_connected && ble_relay_ready();
         st.connected = s_connected || relay;
+        st.via_phone = relay;
         strlcpy(st.ssid, s_connected ? s_ssid : relay ? "phone" : "", sizeof(st.ssid));
         strlcpy(st.ip, s_ip, sizeof(st.ip));
         st.rssi = s_connected ? s_rssi : 0;

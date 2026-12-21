@@ -18,6 +18,7 @@ typedef struct host_platform {
     int64_t vt_ms;
     struct timespec t0;
     int64_t wall_base;   /* unix seconds at start; 0 = clock not set */
+    int64_t rel_base;    /* the board clock's reading at start (cn_platform.rel_s); 0 = the board has none */
     char state_dir[200];
     char sd_dir[220];
     bool has_storage;

@@ -27,6 +27,7 @@ specifications. If your car proves one of them wrong, please
 | [Knock control](#knock-control) | Engine pulling ignition timing | Volkswagen EA888 Gen 3 | Critical |
 | [Knock, cylinder to cylinder](#knock-cylinder-to-cylinder) | One cylinder knocks more than the others | Volkswagen EA888 Gen 3 | Warning |
 | [Misfires](#misfires) | Misfires counted | Volkswagen EA888 Gen 3 | Critical |
+| [Pre-ignition](#pre-ignition) | Pre-ignition events this drive | Volkswagen EA888 Gen 3 | Warning |
 | [Ignition timing, cylinder to cylinder](#ignition-timing-cylinder-to-cylinder) | One cylinder is pulling timing | BMW N55 | Warning |
 | [Misfires (BMW N55)](#misfires-bmw-n55) | Misfires counted | BMW N55 | Critical |
 | [Intake cam adaptation](#intake-cam-adaptation) | Intake cam timing has drifted | Volkswagen EA888 Gen 3 | Warning |
@@ -250,12 +251,28 @@ Reports **Misfires counted**.
 | Counts while | the engine running: `rpm > 500` |
 | Measures | the highest value of `misfire_total` |
 | Verdict | needs 60 seconds in total |
-| Advisory, warning, critical | above 2, above 12, above 60 |
+| Advisory, warning, critical | above 8, above 20, above 60 |
 | Profile | `vw-ea888-gen3`, id `misfires` |
 
-Misfires send unburned fuel into the catalyst. A flashing check-engine light means stop driving hard now.
+The engine computer keeps a running count of misfires over the last few thousand engine turns. A few now and then are normal on any engine; a count that climbs means one cylinder is not burning its charge. Misfires send unburnt fuel into the catalytic converter, and a flashing check-engine light means stop driving hard now.
 
 Common causes: ignition coil or spark plug; injector; intake leak; carbon build-up on intake valves; low compression.
+
+### Pre-ignition
+
+Reports **Pre-ignition events this drive**.
+
+| | |
+| --- | --- |
+| Counts while | the engine running: `rpm > 400` |
+| Measures | the change over the drive in `preignition_count` |
+| Verdict | needs 60 seconds in total |
+| Advisory, warning, critical | above 0, above 4, none |
+| Profile | `vw-ea888-gen3`, id `preignition` |
+
+Pre-ignition is the fuel and air in a cylinder lighting before the spark, usually under heavy throttle at low engine speed: pulling away hard, merging, or climbing in a high gear. The engine computer counts every event and protects the engine by enriching the mixture and pulling timing for a while. An occasional event happens to any small turbocharged engine; several in one drive, or a count that keeps rising, is worth acting on, because repeated pre-ignition can crack pistons and ring lands.
+
+Common causes: fuel of a lower octane than the engine needs for hard driving; engine oil that is old, low, or does not meet the specification in the owner's manual (newer oils resist pre-ignition better); carbon deposits in the combustion chambers; full throttle at low engine speed in a high gear (lugging), heavily loaded or towing.
 
 ### Ignition timing, cylinder to cylinder
 

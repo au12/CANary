@@ -123,6 +123,7 @@ static char *summary_json(cn_engine *e, const cn_trip_info *ti, const char *reas
     cn_jw_obj(&w);
     cn_jw_kstr(&w, "id", ti->id);
     cn_jw_kint(&w, "start", ti->start_wall);
+    if (!ti->start_wall && ti->start_rel) cn_jw_kint(&w, "start_rel", ti->start_rel);
     cn_jw_kint(&w, "duration_s", ti->duration_s);
     cn_jw_knum(&w, "distance_km", ti->distance_km, 2);
     cn_jw_knum(&w, "odo_start_km", ti->odo_start_km, 1);
@@ -214,6 +215,8 @@ static void trip_begin_locked(cn_engine *e)
     t->active = true;
     t->start_mono = now;
     t->start_wall = e->pf.wall_s(e->pf.ctx);
+    /* no real time yet: note where the board's own clock stands, so the drive can be dated later */
+    t->start_rel = !t->start_wall && e->pf.rel_s ? e->pf.rel_s(e->pf.ctx) : 0;
     t->last_tick_ms = t->last_dist_ms = t->last_flush_ms = now;
     uint32_t rnd = e->pf.random32 ? e->pf.random32(e->pf.ctx) : (uint32_t)now * 2654435761u;
     if (t->start_wall > 0) {
@@ -347,6 +350,7 @@ static void trip_end_locked(cn_engine *e, const char *reason)
     memset(&ti, 0, sizeof(ti));
     cn_strlcpy(ti.id, t->id, sizeof(ti.id));
     ti.start_wall = t->start_wall;
+    ti.start_rel = t->start_rel;
     /* The clock may have been set during the trip (first Wi-Fi contact). */
     int64_t wall = e->pf.wall_s(e->pf.ctx);
     if (!ti.start_wall && wall > 0) ti.start_wall = wall - (int64_t)dur;
@@ -418,6 +422,7 @@ static bool load_sidecar(const char *path, cn_trip_info *ti)
 #define NUM(key, field, type) \
     if (cJSON_IsNumber(v = cJSON_GetObjectItemCaseSensitive(d, key))) ti->field = (type)v->valuedouble
     NUM("start", start_wall, int64_t);
+    NUM("start_rel", start_rel, int64_t);
     NUM("duration_s", duration_s, int);
     NUM("distance_km", distance_km, double);
     NUM("odo_start_km", odo_start_km, double);
@@ -430,6 +435,12 @@ static bool load_sidecar(const char *path, cn_trip_info *ti)
     NUM("uploaded_at", uploaded_at, int64_t);
 #undef NUM
     ti->raw_deleted = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(d, "raw_deleted"));
+    /* A start no clock could have given (firmware before 0.5 believed a real-time clock that had lost
+       power: one said 2110) is the board clock's reading, not the time. Date it like any undated drive. */
+    if (ti->start_wall && !cn_time_plausible(ti->start_wall)) {
+        if (!ti->start_rel) ti->start_rel = ti->start_wall;
+        ti->start_wall = 0;
+    }
     if (cJSON_IsString(v = cJSON_GetObjectItemCaseSensitive(d, "worst"))) {
         for (int s = 0; s <= CN_SEV_CRITICAL; s++)
             if (!strcmp(cn_sev_name(s), v->valuestring)) ti->worst = (uint8_t)s;
@@ -483,6 +494,10 @@ static void recover_trip(cn_engine *e, const char *name)
     fclose(f);
     ti.duration_s = (int)(last_t / 1000);
     if (ti.start_wall < 0) ti.start_wall = 0;
+    if (ti.start_wall && !cn_time_plausible(ti.start_wall)) {
+        ti.start_rel = ti.start_wall; /* see load_sidecar */
+        ti.start_wall = 0;
+    }
     if (ti.duration_s < MIN_TRIP_S || ti.samples < MIN_TRIP_SAMPLES) {
         remove(raw);
         goto done;
@@ -512,6 +527,7 @@ static void recover_trip(cn_engine *e, const char *name)
         cn_jw_obj(&w);
         cn_jw_kstr(&w, "id", ti.id);
         cn_jw_kint(&w, "start", ti.start_wall);
+        if (ti.start_rel) cn_jw_kint(&w, "start_rel", ti.start_rel);
         cn_jw_kint(&w, "duration_s", ti.duration_s);
         cn_jw_kint(&w, "samples", ti.samples);
         cn_jw_kint(&w, "bytes", (long long)ti.bytes);
@@ -574,6 +590,7 @@ static void patch_sidecar(cn_engine *e, const cn_trip_info *ti)
         if (ti->start_wall > 0) {
             cJSON_DeleteItemFromObjectCaseSensitive(d, "start");
             cJSON_AddNumberToObject(d, "start", (double)ti->start_wall);
+            cJSON_DeleteItemFromObjectCaseSensitive(d, "start_rel");
         }
         cJSON_DeleteItemFromObjectCaseSensitive(d, "uploaded_bytes");
         cJSON_DeleteItemFromObjectCaseSensitive(d, "uploaded_at");
@@ -658,19 +675,61 @@ void cn_trips_retention(cn_engine *e)
     tunlock(e);
 }
 
-void cn_trips_fix_clock(cn_engine *e)
+static int newest_first(const void *a, const void *b)
+{
+    const cn_trip_info *x = a, *y = b;
+    if (x->start_wall != y->start_wall) return x->start_wall < y->start_wall ? 1 : -1;
+    return strcmp(y->id, x->id);
+}
+
+void cn_trips_redate(cn_engine *e, int64_t rel_before, int64_t wall)
 {
     tlock(e);
-    int64_t wall = e->pf.wall_s(e->pf.ctx), now = e->pf.mono_ms(e->pf.ctx);
-    if (wall < 1700000000) {
+    if (!cn_time_plausible(wall)) {
         tunlock(e);
         return;
     }
+    int64_t now = e->pf.mono_ms(e->pf.ctx);
+    int dated = 0;
     for (int i = 0; i < e->ntrips; i++) {
         cn_trip_info *ti = &e->trips[i];
-        if (ti->start_wall > 0 || !ti->end_mono) continue;
-        ti->start_wall = wall - (now - ti->end_mono) / 1000 - ti->duration_s;
+        if (ti->start_wall > 0) continue;
+        int64_t start = 0;
+        if (ti->end_mono) {
+            start = wall - (now - ti->end_mono) / 1000 - ti->duration_s; /* ended during this run */
+        } else if (ti->start_rel > 0 && rel_before > 0) {
+            /* the board's clock kept counting from wherever it stood: the drive is as far
+               before "now" on the real clock as it was on that one */
+            start = wall - (rel_before - ti->start_rel);
+        }
+        if (!cn_time_plausible(start) || start > wall) continue;
+        ti->start_wall = start;
+        ti->start_rel = 0;
         patch_sidecar(e, ti);
+        dated++;
+    }
+    /* the drive in progress, too */
+    if (e->trip.active && !e->trip.start_wall) e->trip.start_wall = wall - (now - e->trip.start_mono) / 1000;
+    if (dated) {
+        qsort(e->trips, (size_t)e->ntrips, sizeof(cn_trip_info), newest_first);
+        cn_log(e, 'i', "Dated %d drive%s recorded before the clock was set", dated, dated == 1 ? "" : "s");
     }
     tunlock(e);
+}
+
+void cn_trips_fix_clock(cn_engine *e) { cn_trips_redate(e, 0, e->pf.wall_s(e->pf.ctx)); }
+
+bool cn_engine_set_clock(cn_engine *e, int64_t unix_s, const char *source)
+{
+    if (!cn_time_plausible(unix_s) || !e->pf.set_wall_s) return false;
+    int64_t wall = e->pf.wall_s(e->pf.ctx);
+    if (wall > 0 && llabs(wall - unix_s) <= 120) return false; /* already right */
+    /* read the board's clock before setting the time rewrites it */
+    int64_t rel = e->pf.rel_s ? e->pf.rel_s(e->pf.ctx) : 0;
+    e->pf.set_wall_s(e->pf.ctx, unix_s);
+    if (llabs(e->pf.wall_s(e->pf.ctx) - unix_s) > 120) return false; /* the platform keeps its own clock (a phone) */
+    if (wall <= 0) cn_log(e, 'i', "Clock set from %s", source);
+    else cn_log(e, 'i', "Clock corrected from %s by %lld s", source, (long long)(unix_s - wall));
+    cn_trips_redate(e, rel, unix_s);
+    return true;
 }

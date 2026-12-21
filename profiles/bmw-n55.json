@@ -15,7 +15,8 @@
     {
       "id": "oil_pressure",
       "min": 0,
-      "max": 1200
+      "max": 1200,
+      "moves": true
     },
     {
       "id": "timing_best",
@@ -144,6 +145,14 @@
           "mul": 100
         }
       ]
+    },
+    {
+      "id": "lp_fuel_pressure",
+      "moves": true
+    },
+    {
+      "id": "trans_temp",
+      "moves": true
     }
   ],
   "monitors": [

@@ -136,6 +136,7 @@
    "dec": 0,
    "min": -40,
    "max": 215,
+   "moves": true,
    "src": [
     {
      "obd": "0F",
@@ -168,6 +169,7 @@
    "dec": 0,
    "min": -40,
    "max": 215,
+   "moves": true,
    "src": [
     {
      "obd": "5C",
@@ -184,6 +186,7 @@
    "dec": 0,
    "min": -40,
    "max": 215,
+   "moves": true,
    "src": [
     {
      "obd": "77",
@@ -199,6 +202,7 @@
    "group": "temperatures",
    "rate": "slow",
    "dec": 0,
+   "moves": true,
    "src": [
     {
      "obd": "3C",
@@ -215,6 +219,7 @@
    "group": "boost",
    "rate": "fast",
    "dec": 0,
+   "moves": true,
    "src": [
     {
      "obd": "0B"
@@ -243,6 +248,7 @@
    "group": "boost",
    "rate": "fast",
    "dec": 1,
+   "moves": true,
    "src": [
     {
      "obd": "70",
@@ -431,6 +437,7 @@
    "group": "fuel",
    "rate": "fast",
    "dec": 0,
+   "moves": true,
    "src": [
     {
      "obd": "59",

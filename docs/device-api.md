@@ -74,7 +74,21 @@ Values are in the profile's units (metric), whatever the page is set to show.
 ```
 
 `status` adds two values to the verdicts: `nodata` (waiting; `seen_s` of `need_s` gathered)
-and `unavailable` (the car does not report something the check needs; `why` names it).
+and `unavailable` (the car does not report something the check needs; `why` names it). A waiting
+check that has `stuck` (a reading id) is held back because that reading, marked `"moves"` in the
+profile, has not changed at all during the drive; `text` says so.
+
+### A self-test result, from `GET /api/selftests`
+
+```json
+{ "mid": 2, "tid": 150, "name": "Oxygen sensor, bank 1 sensor 2", "value": 0.2916, "min": 0, "max": 0.3001,
+  "unit": "V", "passed": true, "uas": 10, "limits": "max", "close": true }
+```
+
+`limits` says which limits mean anything: `both`, `min`, `max` or `none`. A limit at the end of what
+the result's unit and scaling (`uas`, SAE J1979) can hold, such as a count "allowed 0 to 65535",
+limits nothing. `close` is a pass within 10 % of a real limit: of the span between two, or of the
+only one's own size.
 
 ## Changing things
 
