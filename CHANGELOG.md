@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.5.0 — 2026-12-21
 
 What the first real drives taught: thirteen drives of a 2018 Tiguan, including a 480 km and a 360 km
 road trip, recorded by 0.3.0 and 0.4.0. Every drive was marked critical because of a sensor that read

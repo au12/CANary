@@ -5,19 +5,16 @@ Items move up when someone needs them; [say so in an issue](https://github.com/a
 
 ## Shipped
 
+- **0.5.0** From the Tiguan's first thirteen drives: standard readings from the engine, not whichever
+  unit answers first; readings that never change give no verdict (`"moves"`); a clock that lost its
+  power is not believed and undated drives are dated later; filler codes skipped; self-test limits
+  judged by their scaling; "no value" markers dropped; pre-ignition check; fuel used per drive; boost,
+  rail pressure, oil temperature and transmission identifiers corrected; duplicates not recorded
+  twice; wake and watchdog notes; `canary-replay`.
 - **0.2.0** BMW F-series addressing and the N55 profiles; the Tiguan's full readings from OBDb;
   "What does this mean?" for every reading, check and code; the car's own self-tests, freeze
   frames, battery health and service counters; a tuned-engine setting; the discovery tool;
   readings marked when confirmed on a car.
-
-## Built, not released yet
-
-- From the Tiguan's first thirteen drives: standard readings from the engine, not whichever unit
-  answers first; readings that never change give no verdict (`"moves"`); a clock that lost its power
-  is not believed and undated drives are dated later; filler codes skipped; self-test limits judged
-  by their scaling; "no value" markers dropped; pre-ignition check; fuel used per drive; boost, rail
-  pressure, oil temperature and transmission identifiers corrected; duplicates not recorded twice;
-  wake and watchdog notes; `canary-replay`. See CHANGELOG.
 
 ## 1. The first real drive
 
