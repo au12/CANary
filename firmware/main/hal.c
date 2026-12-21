@@ -94,9 +94,8 @@ void bsp_led(uint8_t r, uint8_t g, uint8_t b)
 #if BOARD_HAS_I2C && BOARD_HAS_RTC
 static uint8_t bcd2dec(uint8_t v) { return (uint8_t)((v >> 4) * 10 + (v & 0x0F)); }
 static uint8_t dec2bcd(int v) { return (uint8_t)(((v / 10) << 4) | (v % 10)); }
-#endif
-
 static bool bcd_ok(uint8_t v) { return (v & 0x0F) <= 9 && (v >> 4) <= 9; }
+#endif
 
 /* strict: the registers hold a real date; otherwise whatever they count is decoded the same way every
  * time, so readings taken while the chip keeps counting stay the right distance apart */
