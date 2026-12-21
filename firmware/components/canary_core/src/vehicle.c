@@ -242,14 +242,93 @@ static void apply_pid_support(cn_engine *e)
     }
 }
 
-static char *support_path(cn_engine *e)
+static char *support_file(cn_engine *e, const char *kind)
 {
     const char *dir = e->pf.data_dir ? e->pf.data_dir(e->pf.ctx) : NULL;
     if (!dir || !e->vin[0] || !e->profile) return NULL;
     cn_buf b;
     cn_buf_init(&b);
-    cn_buf_printf(&b, "%s/support-%s-%s.json", dir, e->vin, e->profile->hash);
+    cn_buf_printf(&b, "%s/%s-%s-%s.json", dir, kind, e->vin, e->profile->hash);
     return cn_buf_take(&b);
+}
+static char *support_path(cn_engine *e) { return support_file(e, "support"); }
+
+static uint32_t request_key(const cn_request *r) { return ((uint32_t)r->ecu << 24) | ((uint32_t)r->mode << 16) | r->code; }
+
+/* Drives in a row each "moves" reading's identifier answered one exact figure: {"<key>": drives}. */
+static void load_frozen(cn_engine *e)
+{
+    char *path = support_file(e, "frozen");
+    char *text = path ? cn_read_file(path, NULL) : NULL;
+    free(path);
+    cJSON *d = text ? cJSON_Parse(text) : NULL;
+    free(text);
+    if (!cJSON_IsObject(d)) {
+        cJSON_Delete(d);
+        return;
+    }
+    cn_profile *p = e->profile;
+    const cJSON *it;
+    cJSON_ArrayForEach(it, d)
+    {
+        if (!cJSON_IsNumber(it) || !it->string) continue;
+        uint32_t key = (uint32_t)strtoul(it->string, NULL, 16);
+        for (int i = 0; i < p->nrequests; i++)
+            if (request_key(&p->requests[i]) == key) p->requests[i].frozen = (uint8_t)cn_clamp_int(it->valuedouble, 0, 255);
+    }
+    cJSON_Delete(d);
+}
+
+static void save_frozen(cn_engine *e)
+{
+    char *path = support_file(e, "frozen");
+    if (!path) return;
+    cn_profile *p = e->profile;
+    cn_buf b;
+    cn_buf_init(&b);
+    cn_buf_puts(&b, "{");
+    bool first = true;
+    for (int i = 0; i < p->nrequests; i++) {
+        if (!p->requests[i].frozen) continue;
+        cn_buf_printf(&b, "%s\"%08X\":%d", first ? "" : ",", (unsigned)request_key(&p->requests[i]), p->requests[i].frozen);
+        first = false;
+    }
+    cn_buf_puts(&b, "}");
+    if (b.p) cn_write_file(path, b.p, b.len);
+    cn_buf_free(&b);
+    free(path);
+}
+
+/* A reading marked "moves" whose identifier answered one exact figure through FROZEN_DRIVES drives in a
+ * row, with at least FROZEN_MIN_S of it on each, is not a working sensor on this car: the Tiguan has no
+ * low-side fuel pressure sensor, and its identifier answers 0. It is remembered as not reported, so the
+ * reading's next source is used, or the checks that need it say the car does not report it, instead of
+ * "not judged" after every drive. A reading that changes even once starts the count again.
+ * Manufacturer identifiers only: standard OBD-II readings follow the car's own support list. */
+#define FROZEN_DRIVES 3
+#define FROZEN_MIN_S 600
+void cn_frozen_note(cn_engine *e)
+{
+    cn_profile *p = e->profile;
+    if (!p) return;
+    bool dropped = false;
+    for (int i = 0; i < p->nsignals; i++) {
+        cn_signal *s = &p->signals[i];
+        if (!s->moves || s->active < 0 || s->mv_run_s < FROZEN_MIN_S) continue;
+        const cn_source *src = &s->src[s->active];
+        if (src->kind != CN_SRC_UDS || src->req < 0) continue;
+        cn_request *r = &p->requests[src->req];
+        uint8_t before = r->frozen;
+        r->frozen = s->mv_moved ? 0 : (uint8_t)(r->frozen < 255 ? r->frozen + 1 : 255);
+        if (r->frozen != before) e->frozen_dirty = true;
+        if (r->frozen >= FROZEN_DRIVES && r->sup == CN_SUP_OK) {
+            r->sup = CN_SUP_NO;
+            e->support_dirty = dropped = true;
+            cn_log(e, 'w', "%s read %.6g on %d drives in a row without ever changing: taken as not reported by this car (%s %04X)",
+                   s->name, s->mv_first, r->frozen, p->ecus[r->ecu].name, r->code);
+        }
+    }
+    if (dropped) recompute_needed(e);
 }
 
 /* Which manufacturer requests this car answers is remembered per VIN and profile version. */
@@ -280,6 +359,7 @@ static void load_support(cn_engine *e)
     cJSON_Delete(d);
     if (n && n != e->support_logged) cn_log(e, 'i', "Loaded what this car supports from the last drive (%d requests)", n);
     if (n) e->support_logged = n; /* read again after the car answers: said once */
+    load_frozen(e);
 }
 
 static void save_support(cn_engine *e)
@@ -302,6 +382,10 @@ static void save_support(cn_engine *e)
     if (b.p) cn_write_file(path, b.p, b.len);
     cn_buf_free(&b);
     free(path);
+    if (e->frozen_dirty) {
+        save_frozen(e);
+        e->frozen_dirty = false;
+    }
 }
 
 static bool load_profile(cn_engine *e, const char *id)

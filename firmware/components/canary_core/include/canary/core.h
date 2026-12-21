@@ -329,6 +329,7 @@ typedef struct {
        different one has been seen since. Reset with the checks at the start of each drive. */
     bool mv_has, mv_moved;
     double mv_first;
+    float mv_run_s; /* seconds this drive it had a value: enough of them without a change and it is frozen */
 } cn_signal;
 
 typedef struct {
@@ -341,6 +342,7 @@ typedef struct {
     int64_t last_ok_ms;
     uint32_t ok_count, err_count;
     int16_t last_err;
+    uint8_t frozen; /* drives in a row its "moves" reading answered one exact figure; at 3 it is taken as not reported */
 } cn_request;
 
 typedef struct {
@@ -678,6 +680,7 @@ typedef struct cn_engine {
     int ndtc_tmp;
     uint32_t pick_count, boot_count, extra_tick;
     bool has_vbat, wake_request, support_dirty, heartbeat_logged;
+    bool frozen_dirty; /* the frozen-reading counts changed and are saved with the support file */
     int mil_sig, detect_fails;
     int64_t last_derived_ms, last_eval_ms, last_retention_ms, last_state_save_ms, last_can_open_ms, last_hist_ms;
     char state_profile[40]; /* profile used last time, so the right one loads before the VIN is read */
@@ -762,6 +765,9 @@ void cn_trips_redate(cn_engine *e, int64_t rel_before, int64_t wall_now);
 /* Sets the clock from a source that knows the real time (server, phone, browser, network time) and dates
    any drives recorded before it. Returns true when the clock changed. */
 bool cn_engine_set_clock(cn_engine *e, int64_t unix_s, const char *source);
+/* At the end of a drive: counts, per "moves" reading, the drives in a row it never changed, and drops
+ * its identifier as not reported by this car after three (engine lock held). */
+void cn_frozen_note(cn_engine *e);
 
 /* ───────────────────────────── HTTP API ───────────────────────────── */
 

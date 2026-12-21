@@ -345,6 +345,7 @@ static void trip_end_locked(cn_engine *e, const char *reason)
     int64_t now = e->pf.mono_ms(e->pf.ctx);
     double dur = (now - t->start_mono) / 1000.0;
     if (p) cn_monitors_evaluate(p, dur);
+    cn_frozen_note(e); /* a reading that never moved, drive after drive, is not a sensor this car has */
 
     cn_trip_info ti;
     memset(&ti, 0, sizeof(ti));

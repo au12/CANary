@@ -20,11 +20,13 @@ static double as_recorded(double v)
 }
 
 /* Notes, for every reading marked "moves", whether it has changed since its first value this drive. */
-static void track_moves(cn_profile *p, const double *vars)
+static void track_moves(cn_profile *p, const double *vars, double dt_s)
 {
     for (int i = 0; i < p->nsignals; i++) {
         cn_signal *s = &p->signals[i];
-        if (!s->moves || s->mv_moved || isnan(vars[i])) continue;
+        if (!s->moves || isnan(vars[i])) continue;
+        s->mv_run_s += (float)dt_s;
+        if (s->mv_moved) continue;
         double v = as_recorded(vars[i]);
         if (!s->mv_has) {
             s->mv_has = true;
@@ -73,13 +75,14 @@ void cn_monitors_reset(cn_profile *p)
     for (int i = 0; i < p->nsignals; i++) {
         p->signals[i].mv_has = p->signals[i].mv_moved = false;
         p->signals[i].mv_first = 0;
+        p->signals[i].mv_run_s = 0;
     }
 }
 
 void cn_monitors_tick(cn_profile *p, const double *vars, double trip_time_s, double dt_s)
 {
     (void)dt_s;
-    track_moves(p, vars);
+    track_moves(p, vars, dt_s);
     for (int i = 0; i < p->nmonitors; i++) {
         cn_monitor *m = &p->monitors[i];
         if (!m->enabled) continue;

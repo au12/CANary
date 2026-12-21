@@ -1334,6 +1334,32 @@ static void test_ea888_more(void)
     CHECK(fp->status == CN_SEV_ADVISORY && fp->result > 99); /* a pump driven flat out reads as such, not as "no value" */
     CHECK(m2->status == CN_SEV_OK && m2->result >= 5);
     rig_stop(&r);
+
+    g_test = "a reading frozen drive after drive";
+    simcar_cfg c2 = {.lp_sensor_dead = true};
+    rig_start(&r, "frozen", &c2, 12, true);
+    simcar_script_commute(r.car, 12, true); /* the same commute, again and again */
+    for (double t = 600; r.e->ntrips < 2 && t < 6 * 3600; t += 300) rig_run(&r, t, true);
+    cn_signal *lps = sig(r.e, "lp_fuel_pressure"); /* looked up once the car's own profile is loaded */
+    CHECK(r.e->ntrips == 2 && lps->active >= 0 && r.e->profile->requests[lps->src[lps->active].req].frozen == 2);
+    CHECK(!mon(r.e, "lp_fuel_low")->unavailable);
+    for (double t = r.h->vt_ms / 1000.0 + 300; r.e->ntrips < 3 && t < 9 * 3600; t += 300) rig_run(&r, t, true);
+    CHECK(r.e->ntrips == 3 && logged(r.e, "Low-side fuel pressure read 0 on 3 drives in a row without ever changing"));
+    /* the next drive asks the next source, which this car does not answer either: the check says so */
+    for (double t = r.h->vt_ms / 1000.0 + 300; r.e->ntrips < 4 && t < 12 * 3600; t += 300) rig_run(&r, t, true);
+    cn_monitor *lpm = mon(r.e, "lp_fuel_low");
+    lps = sig(r.e, "lp_fuel_pressure");
+    if (!lpm->unavailable) printf("  lp_fuel_low status %d unavailable %d active %d\n", lpm->status, lpm->unavailable, lps->active);
+    CHECK(lpm->unavailable);
+    char *fz = NULL;
+    {
+        char path[300];
+        snprintf(path, sizeof(path), "%s/frozen-%s-%s.json", r.h->pf.data_dir(r.h), r.e->vin, r.e->profile->hash);
+        fz = cn_read_file(path, NULL);
+    }
+    CHECK(fz && strstr(fz, ":3"));
+    free(fz);
+    rig_stop(&r);
 }
 
 static void test_real_car_lessons(void)
