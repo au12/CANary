@@ -133,8 +133,10 @@ cd firmware && idf.py build
 ../tools/crash_lines.py build/canary.elf < bundle.json
 ```
 
-The build is reproducible: the same source gives the same firmware, byte for byte, wherever it is built,
-so this works for a release long after it was made. `crash_lines.py` says so when the ELF is another one.
+This works for a release long after it was made: with the same ESP-IDF version the same source puts every
+function at the same address, wherever it is built. The files aren't always the same byte for byte, because
+the web pages in them are compressed by whatever zlib the machine has, so the `build` number of your ELF can
+differ from the crash's. `crash_lines.py` mentions it; what matters is that the version is the same.
 
 `tools/crash-rig/run.sh` runs `crash.c` in Espressif's emulator, crashing on purpose in every way there is
 a line for (a null pointer, an abort, a stack that overflows, a call into nowhere, the hardware watchdog,

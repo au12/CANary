@@ -27,7 +27,7 @@ CONFIG_ESP_TASK_WDT_PANIC=y
 CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=n
 CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=n
 
-# The same source gives the same firmware wherever it is built, so the addresses in a crash report can be looked up
+# The same source puts the same code at the same addresses wherever it is built, so a crash report can be looked up
 # later by building that version again (tools/crash_lines.py).
 CONFIG_APP_REPRODUCIBLE_BUILD=y
 
