@@ -128,12 +128,20 @@ every check's verdict and the trouble codes seen. The format of both files is in
 
 ## Syncing
 
-When the device joins a known Wi-Fi network, and again whenever a drive ends in range:
+Drives reach Glovebox in two ways, and either is enough.
+
+**Through a phone** with the Glovebox app: the phone copies them over Bluetooth while it is in the car,
+the current one as it is being recorded, and delivers them with its own sign-in whenever it is online.
+How that works is in [phone-link.md](phone-link.md).
+
+**Over Wi-Fi**, on its own: when the device joins a known network, and again whenever a drive ends in
+range:
 
 1. It asks the server what it is. Glovebox answers that it speaks CANary. A plain LubeLogger
    server gets odometer records through its standard API and nothing more.
 2. It checks in with the odometer reading and its state. Glovebox records the odometer.
-3. It uploads the vehicle profile if the server does not have it.
+3. It uploads the vehicle profile if the server does not have it. One the server won't take is left
+   for later; it never holds back the drives.
 4. It uploads each drive not yet on the server, 64 KB at a time. A lost connection resumes
    from where the server says it stopped.
 
@@ -145,7 +153,23 @@ The clock comes from the WiCAN Pro's battery-backed clock, corrected by network 
 server's reply, or by your browser the first time the page is opened. A drive recorded before
 the device ever knew the time is dated once it does.
 
-Nothing is sent anywhere except the server you enter. There is no account and no telemetry.
+Nothing is sent anywhere except your own server, by CANary or by your phone. There is no account and
+no telemetry that leaves the house: debug mode's record (below) stays on the device until you save it
+or a phone of yours collects it.
+
+## Debug mode
+
+**Settings > Help and support > Debug mode** records in detail what the radio, the phone link, the
+uploads, the car's bus and the board are doing, for finding out why something went wrong. It is off
+unless switched on, costs nothing while it is off, and switches itself off after a week. The Glovebox
+app's own debug mode switches it on with it, and one report from the app then holds the phone's side,
+CANary's side and the server's side of the same moments.
+
+The record is a line per event: milliseconds since the start, a category (`ble`, `link`, `outbox`,
+`http`, `net`, `car`, `pwr`, `sys`) and what happened. The newest 192 KB are kept in memory and copied to
+storage a few times a minute, up to 4 MB on a card, so what led up to a crash is still there after the
+restart. Passwords, keys, the pairing code, network names, the Glovebox address and the VIN's serial
+part never go into it.
 
 ## Staying up
 

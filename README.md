@@ -33,8 +33,9 @@ Most engine problems show up in the data long before a warning light does: boost
   [knowledge/README.md](knowledge/README.md).
 - **What the car says about itself.** The engine computer's own self-test results against their limits (a pass that sits close to a limit is often the first sign of wear), the conditions saved with a fault, battery health around each start, and on BMWs the car's own service countdown.
 - **Every drive recorded** to the SD card: all readings, as fast as the car answers. Open a drive on the device to chart any of them.
-- **Glovebox keeps the long view.** Whenever the car is back on your Wi-Fi the device sends the odometer reading and uploads the drives recorded since last time. Glovebox analyses them again itself and builds a weekly report with trends. A week after a drive is safely uploaded, the device frees the space.
-- **Its own web page, no cloud.** Open `http://canary.local` from a phone or a computer, or use the [Glovebox](https://github.com/au12/glovebox) phone app over Bluetooth in the car. Nothing leaves your network except, when you ask, a check on GitHub for a newer version.
+- **Glovebox keeps the long view.** Your phone collects the drives and the odometer over Bluetooth while you're in the car and brings them to Glovebox, now or as soon as it's online; with your Wi-Fi in range the device sends them itself. Glovebox analyses them again and builds a weekly report with trends. A week after a drive is safely there, the device frees the space.
+- **Its own web page, no cloud.** Open `http://canary.local` from a phone or a computer, or use the [Glovebox](https://github.com/au12/glovebox) phone app over Bluetooth in the car. Your data goes to your own server and nowhere else; the only outside address is GitHub, when you ask for a newer version.
+- **Says what's wrong with itself, too.** Help and support has one file with what is needed to find a problem, and a debug mode (off unless you switch it on) that records in detail what the radio, the uploads and the car's bus are doing.
 - **Looks after the car.** It only ever reads, goes quiet when the car does, and sleeps when parked.
 
 ## What it checks
@@ -88,7 +89,7 @@ A car is described by a profile: a JSON file that lists what to ask for, how to 
 
 - A MeatPi WiCAN Pro (the OBD-II adapter behind the open [wican-fw](https://github.com/meatpiHQ/wican-fw) project). The older WiCAN with the ESP32-C3 is not supported: it has neither the memory nor the SD card slot.
 - A microSD card, recommended. Any size from 4 GB; a 32 GB card holds years of driving. Without one, CANary keeps drives in its own 6 MB of flash (a few hours of driving) until Glovebox has them.
-- Wi-Fi that reaches where the car is parked, if you want the Glovebox side.
+- For the Glovebox side: the Glovebox app on a phone that rides along, or Wi-Fi that reaches where the car is parked. Either is enough.
 
 There is also an experimental build for a bare ESP32-S3 board with a CAN transceiver. See [docs/hardware.md](docs/hardware.md).
 
@@ -98,7 +99,7 @@ There is also an experimental build for a bare ESP32-S3 board with a CAN transce
 2. Plug the WiCAN Pro into the car, join its Wi-Fi network and open its configuration page.
 3. On the **System** tab, under **Firmware Update**, choose the file and click **Update**.
 4. After about a minute the device restarts as CANary. Join the network `CANary-XXXX` (password `canary-setup`) and open `http://192.168.4.1`.
-5. Under **Settings > Wi-Fi**, add your home Wi-Fi. From then on the page is at `http://canary.local` whenever the car is home.
+5. With the Glovebox app, that's it: set CANary up from the phone (below). Without it, add your home Wi-Fi under **Settings > Wi-Fi**; the page is then at `http://canary.local` whenever the car is home.
 
 Updates after that take one tap: **Settings > Update CANary** asks GitHub for the newest release and installs it, over CANary's own Wi-Fi or, without internet in the car, through the Glovebox phone app.
 
@@ -106,7 +107,7 @@ CANary uses the same flash layout as the stock firmware, so you can go back the 
 
 ## Connecting Glovebox
 
-The easy way is the Glovebox phone app: in the car with the ignition on, **Settings > CANary > Set up CANary**. It finds CANary over Bluetooth, gives it your Glovebox's address and a key of its own, and checks that Glovebox hears from it. After that the phone carries drives to Glovebox whenever CANary has no Wi-Fi.
+The easy way is the Glovebox phone app: in the car with the ignition on, **Settings > CANary > Look for CANary**, then tap it. The app works out which car it is in from the VIN and checks that Glovebox hears from it. After that the phone connects by itself in the car, collects every drive and brings it to Glovebox, with or without internet on the way. CANary needs no Wi-Fi, address or key for that. How it works is in [docs/phone-link.md](docs/phone-link.md).
 
 Without the app:
 
@@ -140,9 +141,10 @@ The details are in [docs/how-it-works.md](docs/how-it-works.md).
 
 Tested, for every release:
 
-- The whole engine (bus protocol, polling, checks, trip recording, upload, power decisions) runs unmodified on a desktop against a simulated car, with more than 900 automated checks over whole simulated drives and 60 simulated days of use.
+- The whole engine (bus protocol, polling, checks, trip recording, upload, power decisions) runs unmodified on a desktop against a simulated car, with about 1,000 automated checks over whole simulated drives and 60 simulated days of use.
 - The pages in a real browser at phone and desktop sizes: every Settings page, downloads in a browser and in the phone app's way, updating, testing a car for a profile and the profile tools (`tools/ui-check.js`).
 - The full path from device to Glovebox: a simulated fortnight of driving uploaded over the real protocol, analysed by the server and compared with the device's own verdicts.
+- The way through a phone: the engine, both apps' own link code and a real server, over a simulated radio that is slow, stalls and drops every few seconds, with CANary restarting halfway and two phones in one car.
 - The firmware builds for the WiCAN Pro without warnings.
 
 On a real car: the Tiguan above, its drives uploaded to Glovebox. Not yet:
@@ -169,6 +171,7 @@ The files leave out the VIN's serial part, unit serial numbers, network names, a
 | [Vehicle profiles](docs/profiles.md) | Adding a car or a check |
 | [Log format](docs/log-format.md) | The raw recording of a drive |
 | [Device API](docs/device-api.md) | What the web page uses, for your own tools |
+| [Phone link](docs/phone-link.md) | How a phone connects, collects the drives and shows the pages |
 | [Vehicle report](docs/vehicle-report.md) | What "Test this car for a profile" asks and saves |
 | [Server protocol](docs/server-protocol.md) | What the device sends to Glovebox |
 | [Hardware](docs/hardware.md) | WiCAN Pro pin map, other boards |

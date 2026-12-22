@@ -39,6 +39,9 @@ Then open `http://localhost:8088`.
 | `--wifi home\|always\|never` | When the simulated Wi-Fi is connected: only while parked (default), always, never |
 | `--glovebox URL --vehicle N [--key K]` | Sync with a real Glovebox |
 | `--state DIR` | Where settings and the "SD card" live (default `/tmp/canary-sim`) |
+| `--link PORT` | The Bluetooth link on a TCP port, for the Glovebox apps' own code to talk to: each piece is preceded by its length in two bytes |
+| `--link-kbps N`, `--link-latency MS` | How fast that link is, and how late |
+| `--link-drop N`, `--link-stall MS` | It drops about every N seconds; it goes silent for that long now and then |
 | `--port`, `--profiles`, `--web` | Listening port and source folders |
 
 To fill a Glovebox with two weeks of history for a car that is getting worse:
@@ -82,7 +85,8 @@ build-host/canary-soak 120
 
 `host/fuzz/` has libFuzzer harnesses for everything that reads outside input: expressions,
 profiles, settings, trouble-code and bit decoding, ISO-TP against a hostile bus, the web API,
-server replies during a sync, and trip logs and summaries found on the card. They run with
+server replies during a sync, trip logs and summaries found on the card, and whatever a phone may
+send over Bluetooth. They run with
 AddressSanitizer and UndefinedBehaviorSanitizer and also check a few promises: no frame on the
 bus starts a service outside the read-only list, every JSON reply parses and is valid UTF-8,
 and settings read back exactly as written.
@@ -90,13 +94,32 @@ and settings read back exactly as written.
 ```
 sudo apt install clang libclang-rt-18-dev
 cmake -S host -B build-fuzz -G Ninja -DCMAKE_C_COMPILER=clang -DCANARY_FUZZ=ON
-ninja -C build-fuzz fuzz_expr fuzz_bytes fuzz_isotp fuzz_profile fuzz_config fuzz_api fuzz_sync fuzz_trips
+ninja -C build-fuzz fuzz_expr fuzz_bytes fuzz_isotp fuzz_profile fuzz_config fuzz_api fuzz_sync fuzz_trips fuzz_link
 mkdir -p corpus/api && build-fuzz/fuzz_api -max_total_time=300 corpus/api
 ```
 
 The engine harnesses send the core's log to /dev/null; set `ASAN_OPTIONS=log_path=...` (and the
 same for `UBSAN_OPTIONS`) to keep a sanitizer report. Glovebox has a matching mutation fuzzer in
 `tools/CanaryFuzz` for its log reader, profile parser and expressions.
+
+## The phone link, for real
+
+`tools/link-rig` in au12/glovebox runs the whole way of a drive without a car or a phone: this
+engine (`canary-sim --link`), the Android and the iPhone app's own link, courier and deliverer, and a
+real Glovebox server, over a radio that is slow, stalls, drops, or goes away while CANary restarts. Run
+it after any change to `link.c`, `outbox.c`, `api.c` or the apps' side of them. It is what found the
+profile that was too big for the link and stopped every drive behind it.
+
+The link's messages are described in [phone-link.md](phone-link.md). A change to them has three sides:
+`link.c` here, `LinkCodec`/`LinkSession`/`Courier` in Kotlin and the same in Swift in au12/glovebox. New
+apps meet old firmware and the other way round, so keep both directions working.
+
+## Debug mode's record
+
+`cn_trace(e, "category", "format", …)` writes a line when debug mode is on and costs one test when it is
+off. Add one wherever a failure would otherwise leave you guessing: what was asked, what came back, how
+long it took. Keep keys, codes, network names and addresses out of it; the readers clean the text again
+(`cn_redact_text`), but don't rely on it.
 
 ## The web page
 
@@ -115,8 +138,8 @@ message carries at most 64 KB, so anything bigger is fetched in 48 KB parts (`fe
 
 `tools/ui-check.js` drives the pages in Chrome against two simulators, one parked and one with the
 ignition on (`--koeo 1`): every Settings page at phone and desktop sizes, settings that save on
-their own, downloads in a browser and the app's way (through a stand-in bridge), updating, testing a
-car for a profile and the profile tools. CI runs it for every release. `--readme docs/screenshots`
+their own, downloads in a browser and the app's way (through a stand-in bridge), updating (over a
+connection that keeps dropping, too), testing a car for a profile and the profile tools. CI runs it for every release. `--readme docs/screenshots`
 retakes the README's Settings pictures.
 
 ```
@@ -143,6 +166,8 @@ is `build/canary.bin`, which is the file the update page takes.
 ```
 firmware/main/app_main.c   start-up, recovery mode, the button, going to sleep
 firmware/main/plat.c       the engine's platform interface on ESP-IDF: CAN, HTTP client, settings
+firmware/main/ble.c        Bluetooth: up to three phones, their pieces in and out
+firmware/main/update.c     firmware updates, from GitHub or a phone
 firmware/main/net.c        Wi-Fi: known networks, own access point, captive portal, mDNS, network time
 firmware/main/web.c        the HTTP server, firmware update
 firmware/main/hal.c        voltage, light, clock, the board's other chips

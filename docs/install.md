@@ -33,14 +33,17 @@ settings stay where they are, so going back later restores it as you left it.
 ### With the Glovebox phone app (easiest)
 
 1. In the car, switch the ignition on.
-2. In the app: **Settings > CANary**. Choose the car, tap **Look for CANary** and pick it.
-3. Within 15 minutes of CANary starting, the first phone pairs without a code. The app then gives
-   CANary your Glovebox address, the car and a key of its own, sets its clock and asks it to check
-   in. From then on the phone connects by itself whenever you're in the car, and carries CANary's
-   drives to Glovebox when it has no Wi-Fi.
+2. In the app: **Settings > CANary > Look for CANary**, and tap the one it finds.
 
-Add your home Wi-Fi on CANary's own page (below) too, so drives go straight to Glovebox at home.
-A second phone needs CANary's code: Glovebox hands it to the app once CANary has checked in.
+That's all. The app works out which car it is in from the VIN, and asks only when it can't tell. From
+then on the phone connects by itself whenever you're in the car, collects the drives and brings them to
+Glovebox, at once or as soon as it is online. CANary needs no Wi-Fi, address or key for that.
+
+A second phone needs CANary's code. Glovebox hands it to the app by itself once CANary has checked in;
+otherwise it is on CANary's own page, **Settings > Phone app**.
+
+Optional: add your home Wi-Fi (in the app or on CANary's own page, below), and drives also reach
+Glovebox when no phone is around.
 
 ### On CANary's own page
 

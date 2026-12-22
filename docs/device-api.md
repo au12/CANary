@@ -32,7 +32,8 @@ Values are in the profile's units (metric), whatever the page is set to show.
 | `GET /api/support/debug` | Debug info as one JSON file: firmware, hardware, memory, storage, which settings are set (never their values), the car's state and bus, which units answer, the profile's requests, recent events |
 | `GET /api/support/snapshot` | Everything at this moment: status, findings, codes, every reading the car reports with its lowest, highest and average since the engine started, self-tests |
 | `GET /api/support/log` | The device log as a file (`device.log.1` then `device.log`), cleaned as `/api/devicelog` |
-| `GET /api/support/bundle` | Debug info, the snapshot and the newest 3,000 lines of the log in one file: what to attach to a problem report |
+| `GET /api/support/trace` | Debug mode's detailed record as a file, from storage and memory, cleaned the same way |
+| `GET /api/support/bundle` | Debug info, the snapshot, the newest 3,000 lines of the log and the newest of debug mode's record in one file: what to attach to a problem report |
 | `GET /api/units` | The control units CANary knows on this car: from the profile and from the last vehicle report. `id`, `name`, `address`, `reply`, `from`. |
 | `GET /api/report` | How "Test this car for a profile" is going, or the last report: `running`, `done`, `can_start`, `why_not`, `progress`, `left_s`, `doing`, counts and the units found |
 | `GET /api/report/file` | The last vehicle report. Its format is in [vehicle-report.md](vehicle-report.md). |
@@ -48,9 +49,10 @@ characters). A file download names itself with `Content-Disposition`.
 
 Any `GET` takes `?offset=N&length=M` and answers only those bytes of the whole, with the whole's size
 in the `X-Canary-Total` header (and `; total=N` on the content type over the phone link). Answers that
-are made on request, such as `/api/support/bundle`, are kept for two minutes so the parts fit
-together. The phone link carries at most 64 KB a message, so the pages fetch anything bigger in
-48 KB parts.
+are made on request, such as `/api/support/bundle`, are kept so the parts fit together: the last three
+of them, for two minutes after they were last asked for. If the size changes in between, start over.
+The phone link carries at most 64 KB a message, so the pages fetch anything bigger in 48 KB parts, and
+in smaller ones where the connection is slow.
 
 ### `GET /api/status`
 
@@ -129,9 +131,9 @@ lower limit (the same monitor, unit and value); such a pair is judged against th
 | `POST /api/update/check` | Asks GitHub for the newest release now (needs Wi-Fi with internet) |
 | `POST /api/update/install` | Downloads the newest release, checks it against the release's `SHA256SUMS` and installs it, then restarts. Only with the car parked. |
 | `POST /api/update/begin`, `/chunk?offset=N`, `/finish`, `/abort` | An update sent by the phone app, for a device without internet: `begin` takes `{"size", "sha256", "version"}` and answers the piece size; each `chunk` is that many bytes in base64; `finish` checks the SHA-256 and that it is CANary firmware, then restarts into it. |
-| `GET /api/link` | The Bluetooth pairing code (`code`), how many phones are paired (`phones`), and whether the first phone can still pair without the code (`open_setup`). See [phone-link.md](phone-link.md). |
+| `GET /api/link` | The Bluetooth pairing code (`code`), how many phones are paired (`phones`), whether the first phone can pair without the code (`open_setup`), and how the link has been doing: how many phones collect drives right now (`collecting`), counts since the start, and the last 16 connections (`sessions`: when, how long, bytes each way, requests, and `reason`, why it ended). See [phone-link.md](phone-link.md). |
 | `POST /api/link/new-code` | Makes a new pairing code and forgets every paired phone. Not accepted over the Bluetooth link itself. |
-| `POST /api/mark` | "Mark this moment": `{"note": "..."}` (optional) puts a marker in the drive being recorded, shown on its charts in Glovebox. `409` when no drive is being recorded. |
+| `POST /api/mark` | "Mark this moment": `{"note": "..."}` (optional) puts a marker in the drive being recorded, shown on its charts in Glovebox, and in debug mode's record. `409` when there is neither. |
 | `POST /api/codes/clear` | `{"confirm": "clear"}`. Clears stored trouble codes (OBD service 04) and replies with the codes it cleared. Only from the Glovebox phone app, with the ignition on and the engine off: `403` from anywhere else, `400` without the confirmation, `409` when the engine is running or the car refuses. |
 
 ### Settings
@@ -144,13 +146,50 @@ lower limit (the same monitor, unit and value); such a pair is judged against th
                 "odometer_unit": "mi", "odometer_offset": 0 },
   "vehicle":  { "profile": "auto" },
   "power":    { "sleep_enabled": true, "wake_voltage": 13.3, "sleep_delay_s": 300 },
-  "log":      { "enabled": true, "retention_days": 7 }
+  "log":      { "enabled": true, "retention_days": 7 },
+  "debug":    { "on": false, "until": 0 }
 }
 ```
 
 `power.wake_voltage` is kept between 12.8 and 14.4 V. `wifi.ap_mode` is `0` to run the device's own network only when no known network is in range
 and `1` to keep it on. `vehicle.profile` is `auto` or a profile id. `glovebox.odometer_unit`
-and `odometer_offset` apply only to a plain LubeLogger server.
+and `odometer_offset` apply only to a plain LubeLogger server. `debug.on` switches the detailed record
+on; it ends by itself at `until` (unix seconds), or after a week when that isn't given.
+
+### Collecting drives
+
+What a phone uses to collect the drives and bring them to Glovebox (see
+[phone-link.md](phone-link.md)). Anything else on your network can use it too, for example to copy
+drives to a computer.
+
+`GET /api/outbox` lists every drive Glovebox doesn't have yet, newest first (at most 40; `more` counts
+the rest):
+
+```json
+{ "device": "canary-51m0a7", "fw": "0.8.0", "boot": 12, "uptime_s": 340, "time": 1798000000, "rev": 57,
+  "vin": "3VV2B7AX5JM012345", "car": "off", "driving": false, "can_sleep": false,
+  "awake_because": "a phone is collecting drives", "wifi": false, "profile": "9e697770", "debug": false, "share": true,
+  "drives": [
+    { "id": "20261221T170609Z-7313", "start": 1797872769, "duration_s": 1510, "distance_km": 19.4, "raw": 1911204,
+      "state": "ready", "enc": "cnz", "size": 181151, "final": true, "crc": "5c1b07aa", "rawcrc": "90ab44d1",
+      "held_by": "SM-S928U 3f2", "held_at": 1798000000 } ],
+  "more": 0 }
+```
+
+- `rev` goes up whenever something in the list changes. `profile` is the hash of the vehicle profile in
+  use. `share` is false when **Upload recorded drives** is switched off; the list is then empty.
+- `state` is `recording` (growing), `packing` or `ready`. Only a `final` drive has its checksums: `crc`
+  of the packed file, `rawcrc` of the recording inside it (CRC-32). `pct` says how far packing is.
+  `enc` is `cnz` for a packed drive, empty for one that goes as it was recorded.
+- `held_by` and `held_at`: a phone has all of it and is delivering it. `copying_by`: a phone is copying
+  it right now. `uploading`: CANary is sending it over Wi-Fi right now.
+
+| Request | Does |
+| --- | --- |
+| `GET /api/outbox/file?id=…&from=N&max=M` | A piece of a drive, at most 32 KB, as bytes. The content type says more: `application/octet-stream; enc=cnz; final=1; total=181151`. A drive that is still growing can be read up to where it is. `by=<name>` says who copies it, so another phone takes a different one. |
+| `POST /api/outbox/ack` | `{"by": "SM-S928U 3f2", "drives": [{"id": "…", "state": "held"}]}`. `held`: this phone has all of it. `delivered`: Glovebox has it, and CANary may let go of it. |
+| `GET /api/checkin` | The check-in as CANary would send it to Glovebox |
+| `GET /api/trace?from=N&max=M` | Debug mode's record from memory, from byte `N` on. The first line is `# from=… next=… total=… boot=… now=+ms wall=… on=1`; ask again with `from` set to `next`. The others are `+<ms since the start> <category> <what happened>`. |
 
 ### Finding what a control unit answers
 
