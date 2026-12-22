@@ -1495,15 +1495,19 @@ static void part_of(cn_api_resp *r, const char *body, size_t len, const part_t *
     r->total = (long)len;
 }
 
-/* A later part of an answer made a moment ago comes from the copy kept then. */
+/* A later part of an answer made a moment ago comes from the copy kept then: its parts have to fit together. A copy
+ * goes two minutes after it was last asked for, so a slow link or a drop on the way does not mix two versions. */
 static bool part_from_copy(cn_engine *e, const part_t *pt, cn_api_resp *r)
 {
     bool hit = false;
     lock(e);
-    if (e->part_body && !strcmp(e->part_key, pt->key) && now_ms(e) - e->part_ms < 120000) {
+    for (int i = 0; i < CN_PARTS_KEPT && !hit; i++) {
+        cn_kept_answer *k = &e->parts[i];
+        if (!k->body || strcmp(k->key, pt->key) != 0 || now_ms(e) - k->ms >= CN_PARTS_KEPT_MS) continue;
         r->status = 200;
         r->content_type = "application/octet-stream";
-        part_of(r, e->part_body, e->part_len, pt);
+        part_of(r, k->body, k->len, pt);
+        k->ms = now_ms(e);
         hit = true;
     }
     unlock(e);
@@ -1524,11 +1528,25 @@ static void part_apply(cn_engine *e, const part_t *pt, cn_api_resp *r)
     cn_buf_init(&r->body);
     part_of(r, whole ? whole : "", len, pt);
     lock(e);
-    free(e->part_body);
-    e->part_body = whole; /* kept for the parts that follow */
-    e->part_len = len;
-    cn_strlcpy(e->part_key, pt->key, sizeof(e->part_key));
-    e->part_ms = now_ms(e);
+    /* kept for the parts that follow: in the place of an earlier copy of the same, a free one, or the oldest */
+    cn_kept_answer *k = NULL;
+    for (int i = 0; i < CN_PARTS_KEPT; i++) {
+        cn_kept_answer *c = &e->parts[i];
+        if (c->body && now_ms(e) - c->ms >= CN_PARTS_KEPT_MS) {
+            free(c->body);
+            memset(c, 0, sizeof(*c));
+        }
+        if (c->body && !strcmp(c->key, pt->key)) {
+            k = c;
+            break;
+        }
+        if (!k || (k->body && (!c->body || c->ms < k->ms))) k = c;
+    }
+    free(k->body);
+    k->body = whole;
+    k->len = len;
+    cn_strlcpy(k->key, pt->key, sizeof(k->key));
+    k->ms = now_ms(e);
     unlock(e);
 }
 

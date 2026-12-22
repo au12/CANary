@@ -7,7 +7,7 @@
  * phone (or a server) says it arrived.
  *
  *   GET  /api/outbox                          the drives still here, newest first, and how far each is packed
- *   GET  /api/outbox/file?id=ID&from=N&max=M  bytes of a packed drive (binary)
+ *   GET  /api/outbox/file?id=ID&from=N&max=M  bytes of a packed drive (binary); "by" says which phone asks
  *   POST /api/outbox/ack                      {"by":"<phone>","drives":[{"id":"...","state":"held"|"delivered"}]}
  *   GET  /api/checkin                         the check-in, as CANary itself would send it to Glovebox
  *
@@ -315,6 +315,35 @@ void cn_outbox_free(cn_engine *e)
 
 /* ───────────── the list ───────────── */
 
+/* Notes that a phone is copying a drive. One at a time each. */
+static void note_copying(cn_outbox *o, const char *id, const char *by, int64_t now)
+{
+    int at = 0;
+    for (int i = 0; i < (int)(sizeof(o->copying) / sizeof(o->copying[0])); i++) {
+        if (!strcmp(o->copying[i].by, by)) {
+            at = i;
+            break;
+        }
+        if (o->copying[i].ms < o->copying[at].ms) at = i;
+    }
+    cn_strlcpy(o->copying[at].id, id, sizeof(o->copying[at].id));
+    cn_strlcpy(o->copying[at].by, by, sizeof(o->copying[at].by));
+    o->copying[at].ms = now;
+}
+
+/* "copying_by": a phone that asked for a piece of this drive a moment ago (of one still being recorded: a while ago). */
+static void copying_json(cn_engine *e, cn_jw *w, const char *id, bool growing)
+{
+    const cn_outbox *o = &e->outbox;
+    int64_t now = now_ms(e);
+    for (int i = 0; i < (int)(sizeof(o->copying) / sizeof(o->copying[0])); i++) {
+        if (o->copying[i].by[0] && !strcmp(o->copying[i].id, id) && now - o->copying[i].ms < (growing ? 90000 : 15000)) {
+            cn_jw_kstr(w, "copying_by", o->copying[i].by);
+            return;
+        }
+    }
+}
+
 static void drive_json(cn_engine *e, cn_jw *w, const cn_trip_info *ti)
 {
     const cn_outbox *o = &e->outbox;
@@ -353,6 +382,7 @@ static void drive_json(cn_engine *e, cn_jw *w, const cn_trip_info *ti)
         cn_jw_kstr(w, "held_by", ti->held_by);
         cn_jw_kint(w, "held_at", ti->held_at);
     }
+    copying_json(e, w, ti->id, false);
     if (!strcmp(e->sync.uploading, ti->id)) cn_jw_kbool(w, "uploading", true); /* over Wi-Fi, right now */
     cn_jw_end_obj(w);
 }
@@ -405,6 +435,7 @@ static void list_json(cn_engine *e, cn_jw *wp)
         cn_jw_kstr(&w, "enc", "cnz");
         cn_jw_kint(&w, "size", cn_pack_made(o->live));
         cn_jw_kbool(&w, "final", false);
+        copying_json(e, &w, ti.id, true);
         cn_jw_end_obj(&w);
         listed++;
     }
@@ -467,6 +498,11 @@ static void file_part(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
     if (size >= 0) {
         cn_strlcpy(o->reading, id, sizeof(o->reading));
         o->reading_ms = now_ms(e);
+        char by[24] = "";
+        if (cn_query_get(req->query, "by", by, sizeof(by)) && by[0]) {
+            cn_utf8_clean(by);
+            note_copying(o, id, by, now_ms(e));
+        }
     }
     unlock(e);
     if (size < 0) {

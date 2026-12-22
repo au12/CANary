@@ -453,8 +453,9 @@ static void piece_finish(cn_api_resp *r)
 
 static void status_json(cn_api_resp *r)
 {
-    /* a transfer from the phone that stopped half way gives up after two minutes */
-    if (s_u.state == U_RECEIVING && now_ms() - s_u.last_piece_ms > 120000) {
+    /* a transfer from the phone that stopped half way gives up after five minutes: until then the phone goes on
+     * from where it was once it has connected again */
+    if (s_u.state == U_RECEIVING && now_ms() - s_u.last_piece_ms > 5 * 60000) {
         receive_abort();
         fail_with("The phone stopped sending the firmware. The firmware in use is untouched.");
     }

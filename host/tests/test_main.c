@@ -1394,6 +1394,19 @@ static void test_collecting(void)
     CHECK(rawb && num_of(d, "raw") == (long)rawlen && strtoul(str_of(d, "rawcrc"), NULL, 16) == cn_crc32(0, rawb, rawlen));
     free(rawb);
     free(raw);
+    /* who is copying it is said for a while, so a second phone takes another one */
+    {
+        char q[96];
+        snprintf(q, sizeof(q), "id=%s&from=0&max=1000&by=Anna%%27s%%20iPhone", id);
+        CHECK(ask(&l, &ph, "GET", "/api/outbox/file", q, NULL, &b, &n) == 200);
+        cJSON *o2 = outbox(&l, &ph);
+        CHECK(!strcmp(str_of(cJSON_GetArrayItem(cJSON_GetObjectItem(o2, "drives"), 0), "copying_by"), "Anna's iPhone"));
+        cJSON_Delete(o2);
+        rig_run(&r, r.h->vt_ms / 1000.0 + 20, false);
+        o2 = outbox(&l, &ph);
+        CHECK(!cJSON_HasObjectItem(cJSON_GetArrayItem(cJSON_GetObjectItem(o2, "drives"), 0), "copying_by"));
+        cJSON_Delete(o2);
+    }
     /* the same bytes as packing it in one go */
     {
         char *path = cn_trip_path(r.e, id, "cnl");
@@ -2213,11 +2226,11 @@ static void test_parts_and_support(void)
     simcar_cfg cfg = {.stored_dtcs = "P0301", .mil = true};
     rig r;
     rig_start(&r, "parts", &cfg, 12, true);
-    cn_strlcpy(r.e->cfg.wifi[0].ssid, "Underkofler-5G", sizeof r.e->cfg.wifi[0].ssid);
+    cn_strlcpy(r.e->cfg.wifi[0].ssid, "Maple Street 5G", sizeof r.e->cfg.wifi[0].ssid);
     r.e->cfg.nwifi = 1;
     rig_run(&r, 15 * 60, true); /* a drive, and its upload */
     cn_net_status st = {.connected = true};
-    cn_strlcpy(st.ssid, "Underkofler-5G", sizeof st.ssid);
+    cn_strlcpy(st.ssid, "Maple Street 5G", sizeof st.ssid);
     cn_strlcpy(st.ip, "10.0.10.50", sizeof st.ip);
     cn_net_update(r.e, &st);
     int status = 0;
@@ -2245,9 +2258,27 @@ static void test_parts_and_support(void)
     rig_run(&r, 15 * 60 + 30, true);
     char *p1 = api_get(r.e, "/api/signals", "offset=1000&length=1000", &status, NULL);
     CHECK(p0 && p1 && strlen(p0) == 1000 && strlen(p1) == 1000 && total > 2000);
-    CHECK(r.e->part_body && !memcmp(r.e->part_body + 1000, p1, 1000));
+    /* asking for other answers in parts meanwhile (the phone app does) leaves this one alone, and on a slow link it
+     * is kept for as long as its parts are being fetched */
+    long total2 = 0, total3 = 0;
+    free(api_get(r.e, "/api/profile", "offset=0&length=1000", &status, NULL));
+    free(api_get(r.e, "/api/support", "offset=0&length=1000", &status, NULL));
+    for (int i = 0; i < 3; i++) {
+        rig_run(&r, 15 * 60 + 30 + (i + 1) * 90, true);
+        free(api_get(r.e, "/api/signals", "offset=1000&length=1000", &status, &total2));
+        CHECK(total2 == total);
+    }
+    char *p2 = api_get(r.e, "/api/signals", "offset=1000&length=1000", &status, NULL);
+    CHECK(p1 && p2 && !strcmp(p1, p2));
+    char *w1 = api_get(r.e, "/api/signals", "offset=1000&length=30000", &status, NULL);
+    rig_run(&r, 15 * 60 + 30 + 270 + 130, true);
+    char *p3 = api_get(r.e, "/api/signals", "offset=1000&length=30000", &status, &total3);
+    CHECK(p3 && w1 && total3 > 2000 && strcmp(p3, w1) != 0); /* two quiet minutes later it is made anew */
+    free(w1);
     free(p0);
     free(p1);
+    free(p2);
+    free(p3);
     /* what the car reports, without everything the profile knows */
     char *all = api_get(r.e, "/api/signals", NULL, &status, NULL), *avail = api_get(r.e, "/api/signals", "available=1", &status, NULL);
     CHECK(all && avail && strlen(avail) < strlen(all) && !strstr(avail, "\"available\":false"));
@@ -2257,11 +2288,11 @@ static void test_parts_and_support(void)
     /* the device log, as a person shares it: no VIN serial, no network name, no server */
     char *log = api_get(r.e, "/api/support/log", NULL, &status, NULL);
     CHECK(status == 200 && log && strstr(log, "Trip ") && !strstr(log, "3VV2B7AX5JM012345") && strstr(log, "3VV2B7AX5JM******"));
-    CHECK(log && !strstr(log, "Underkofler-5G") && strstr(log, "Wi-Fi connected to [network]") && !strstr(log, "gb.test"));
+    CHECK(log && !strstr(log, "Maple Street 5G") && strstr(log, "Wi-Fi connected to [network]") && !strstr(log, "gb.test"));
     free(log);
     char *dbg = api_get(r.e, "/api/support/debug", NULL, &status, NULL);
     CHECK(status == 200 && dbg && strstr(dbg, "\"kind\":\"canary-debug\"") && strstr(dbg, "\"glovebox_set\":true") && strstr(dbg, "\"reset_reason\":\"power on\""));
-    CHECK(dbg && !strstr(dbg, "secret") && !strstr(dbg, "gb.test") && !strstr(dbg, "Underkofler") && !strstr(dbg, "10.0.10.50") && !strstr(dbg, "012345"));
+    CHECK(dbg && !strstr(dbg, "secret") && !strstr(dbg, "gb.test") && !strstr(dbg, "Maple Street") && !strstr(dbg, "10.0.10.50") && !strstr(dbg, "012345"));
     cJSON *d = dbg ? cJSON_Parse(dbg) : NULL;
     CHECK(d != NULL);
     cJSON_Delete(d);
@@ -2275,7 +2306,7 @@ static void test_parts_and_support(void)
     char *bundle = api_get(r.e, "/api/support/bundle", NULL, &status, NULL);
     d = bundle ? cJSON_Parse(bundle) : NULL;
     CHECK(d && cJSON_IsObject(cJSON_GetObjectItem(d, "debug")) && cJSON_IsArray(cJSON_GetObjectItem(d, "log")));
-    CHECK(bundle && !strstr(bundle, "Underkofler") && !strstr(bundle, "3VV2B7AX5JM012345"));
+    CHECK(bundle && !strstr(bundle, "Maple Street") && !strstr(bundle, "3VV2B7AX5JM012345"));
     cJSON_Delete(d);
     free(bundle);
     /* a drive's recording names only the model */

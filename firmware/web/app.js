@@ -300,7 +300,7 @@ function setBanner() {
   const b = $('#banner');
   let msg = '';
   if (S.away) msg = S.away;
-  else if (S.fails >= 2) msg = 'Can’t reach CANary. It may be asleep because the car is off, or this device has left its network. Still trying.';
+  else if (S.fails >= 2 && !Phone.can('link')) msg = 'Can’t reach CANary. It may be asleep because the car is off, or this device has left its network. Still trying.';
   b.hidden = !msg;
   if (msg) b.textContent = msg;
 }
@@ -1219,18 +1219,40 @@ async function fetchPart(path, off, len) {
   try {
     res = await fetch(`${path}${sep}offset=${off}&length=${len}`, { cache: 'no-store', signal: ctl.signal });
   } catch (e) {
-    throw new Error(e.name === 'AbortError' ? 'CANary stopped answering part way. Try again.' : 'Lost the connection to CANary.');
+    const slow = e.name === 'AbortError';
+    throw Object.assign(new Error(slow ? 'CANary stopped answering part way. Try again.' : 'Lost the connection to CANary.'), { slow });
   } finally {
     clearTimeout(timer);
   }
   if (!res.ok) {
     let msg = '';
     try { msg = (await res.json()).error; } catch (e) { /* not JSON */ }
-    throw new Error(msg || `CANary answered with an error (${res.status})`);
+    const err = new Error(msg || `CANary answered with an error (${res.status})`);
+    err.status = res.status;
+    throw err;
   }
   const m = /total=(\d+)/.exec(res.headers.get('Content-Type') || '');
   const total = +(res.headers.get('X-Canary-Total') || (m && m[1]) || 0);
   return { bytes: new Uint8Array(await res.arrayBuffer()), total };
+}
+
+const pause = ms => new Promise(r => setTimeout(r, ms));
+
+/* No answer at all, rather than CANary saying no: the connection is gone or busy, and comes back by itself. */
+const lostTouch = err => !err.status || err.status === 503 || err.status === 504;
+
+/* The same part again after a drop: the app connects again by itself, usually within seconds. On a link so slow
+   that a part takes too long, less at once. */
+async function fetchPartSurely(path, off, len) {
+  for (let tries = 0; ; tries++) {
+    try {
+      return Object.assign(await fetchPart(path, off, len), { asked: len });
+    } catch (err) {
+      if (!lostTouch(err) || tries >= 7) throw err;
+      if (err.slow) len = Math.max(6 * 1024, len >> 1);
+      await pause(1000 + 1000 * tries);
+    }
+  }
 }
 
 /* A whole answer, in parts when the page runs over Bluetooth. onPart(gotBytes, totalBytes) reports progress. */
@@ -1245,13 +1267,21 @@ async function fetchAll(path, onPart) {
     return new Uint8Array(await res.arrayBuffer());
   }
   const parts = [];
-  let got = 0;
+  let got = 0, size = 0, again = 0, part = PART;
   for (;;) {
-    const p = await fetchPart(path, got, PART);
+    const p = await fetchPartSurely(path, got, part);
+    part = p.asked;
+    if (got && p.total && size && p.total !== size && again < 3) {
+      /* CANary made the answer anew in between (it restarted, or the pause was long): halves of two don't fit */
+      parts.length = got = 0;
+      again++;
+      continue;
+    }
+    size = p.total;
     parts.push(p.bytes);
     got += p.bytes.length;
     if (onPart) onPart(got, p.total);
-    if (p.bytes.length < PART) break;
+    if (p.bytes.length < part || (size && got >= size)) break;
   }
   const all = new Uint8Array(got);
   let at = 0;
@@ -1642,7 +1672,7 @@ const Pages = {
           <p class="muted">For a version that is not on GitHub, or a device without internet. Choose the canary .bin file for the update page (not the -usb.bin one). The current firmware stays until the new one has been checked.</p>
           <label>Firmware file<input class="field file" name="file" type="file" accept=".bin,application/octet-stream" required></label>
           <div class="actions"><button class="btn primary">Install file</button></div><div id="dvOta"></div></form></div>`}
-        <p class="footnote">${infoBtn('upd')} How updates work</p>${tech('upd', `CANary asks <code>api.github.com/repos/au12/CANary/releases/latest</code> for the newest full release and offers it when it is newer than ${esc(S.st ? S.st.device.fw : '')}. Installing downloads <code>canary-wican-pro-&lt;version&gt;.bin</code>, checks its SHA-256 against the release’s <code>SHA256SUMS</code> and that it is a CANary image, writes it to the second firmware slot, and only then restarts into it. A download that fails or does not match leaves the firmware in use untouched. Through the phone, the app downloads the same files and sends the firmware in 24 KB pieces; CANary checks it the same way. The device must be parked (engine off) to install, because it restarts.`)}`;
+        <p class="footnote">${infoBtn('upd')} How updates work</p>${tech('upd', `CANary asks <code>api.github.com/repos/au12/CANary/releases/latest</code> for the newest full release and offers it when it is newer than ${esc(S.st ? S.st.device.fw : '')}. Installing downloads <code>canary-wican-pro-&lt;version&gt;.bin</code>, checks its SHA-256 against the release’s <code>SHA256SUMS</code> and that it is a CANary image, writes it to the second firmware slot, and only then restarts into it. A download that fails or does not match leaves the firmware in use untouched. Through the phone, the app downloads the same files and sends the firmware in 24 KB pieces; CANary checks it the same way. When the connection drops on the way, it goes on from where it was. The device must be parked (engine off) to install, because it restarts.`)}`;
     },
     after() { Pages.update.refresh(true); },
     poll: null,
@@ -1702,7 +1732,55 @@ const Pages = {
       if (!b.length) b.push('<span class="muted">CANary needs Wi-Fi with internet to download it, or open this page in the Glovebox app.</span>');
       return b.join('');
     },
-    /* The phone fetches the release from GitHub and sends the firmware to CANary in pieces. */
+    /* Sends the firmware in pieces. A drop on the way costs nothing: CANary keeps what it has for a while and says
+       how far it got, so it goes on from there once the phone has connected again. Works with every CANary that
+       takes updates from the phone. */
+    async sendFirmware(job, sha, ver, say) {
+      const pct = off => Math.min(100, Math.round(100 * off / job.size));
+      const no = msg => Object.assign(new Error(msg), { status: 400 });
+      const again = async off => {
+        for (const until = Date.now() + 180000; Date.now() < until;) {
+          say(`Connecting to CANary again. It goes on from ${pct(off)}%.`, pct(off));
+          await pause(1500);
+          try { return await api('/api/update', { timeout: 6000 }); } catch (e) { /* not back yet */ }
+        }
+        throw no('CANary stopped answering. Is the phone near the car, with the ignition on? The version in use is untouched; try again.');
+      };
+      let off = -1, step = 24576, starts = 0, hiccups = 0;
+      while (off < job.size) {
+        try {
+          if (off < 0) {
+            if (++starts > 4) throw no('The connection to CANary kept dropping. Stay close to the car and try again.');
+            const begin = await api('/api/update/begin', { body: { size: job.size, sha256: sha, version: ver }, timeout: 30000 });
+            step = begin.chunk || step;
+            off = 0;
+          }
+          const piece = await Phone.call('fetchChunk', { id: job.id, offset: off, length: Math.min(step, job.size - off) });
+          if (!piece || !piece.data) throw no('The phone lost the download. Try again.');
+          const r = await api(`/api/update/chunk?offset=${off}`, { method: 'POST', raw: piece.data, timeout: 30000 });
+          off = r && r.next > off ? r.next : off + step;
+          say(`Sending to CANary, ${pct(off)}%`, pct(off));
+        } catch (err) {
+          /* out of order: the answer to the last piece got lost, not the piece */
+          if (!(lostTouch(err) || (err.status === 409 && off >= 0)) || ++hiccups > 60) throw err;
+          const u = await again(Math.max(off, 0));
+          if (u.current === ver) return;
+          off = u.state === 'receiving' && u.total === job.size ? u.done : -1;
+        }
+      }
+      for (let tries = 0; ; tries++) {
+        try {
+          await api('/api/update/finish', { method: 'POST', timeout: 30000 });
+          return;
+        } catch (err) {
+          if (!lostTouch(err)) throw err;
+          const u = await again(job.size); /* it may be restarting into the new version already */
+          if (u.current === ver || u.state === 'restarting') return;
+          if (u.state !== 'receiving' || tries > 3) throw no(u.error || 'CANary did not finish the update. Try again.');
+        }
+      }
+    },
+    /* The phone fetches the release from GitHub and sends the firmware to CANary. */
     phoneJob: false,
     async viaPhone(checkOnly) {
       const el = $('#upBody');
@@ -1725,16 +1803,8 @@ const Pages = {
         const line = (await phoneText(sums.browser_download_url)).split('\n').find(l => l.trim().endsWith(want));
         const sha = line ? line.trim().split(/\s+/)[0].toLowerCase() : '';
         if (!/^[0-9a-f]{64}$/.test(sha)) throw new Error('Could not read the release’s checksums.');
-        const job = await phoneDownload(asset.browser_download_url, (got, total) => say(`Downloading to the phone, ${total ? Math.round(100 * got / total) : 0}%`, total ? 50 * got / total : 0));
-        const begin = await api('/api/update/begin', { body: { size: job.size, sha256: sha, version: ver }, timeout: 30000 });
-        const step = begin.chunk || 24576;
-        for (let off = 0; off < job.size; off += step) {
-          const piece = await Phone.call('fetchChunk', { id: job.id, offset: off, length: Math.min(step, job.size - off) });
-          if (!piece || !piece.data) throw new Error('The phone lost the download. Try again.');
-          await api(`/api/update/chunk?offset=${off}`, { method: 'POST', raw: piece.data, timeout: 30000 });
-          say(`Sending to CANary, ${Math.round(100 * (off + step) / job.size)}%`, 50 + 50 * Math.min(1, (off + step) / job.size));
-        }
-        await api('/api/update/finish', { method: 'POST', timeout: 30000 });
+        const job = await phoneDownload(asset.browser_download_url, (got, total) => say(`Downloading to the phone, ${total ? Math.round(100 * got / total) : 0}%`, total ? 100 * got / total : 0));
+        await this.sendFirmware(job, sha, ver, say);
         Phone.call('fetchDone', { id: job.id }).catch(() => {});
         say('Installed. CANary is restarting with the new version.', 100);
         waitForRestart(`Installing CANary ${ver}. It restarts, and this page reloads by itself.`);

@@ -254,6 +254,73 @@ async function run() {
     await page.context().close();
   }
 
+  /* an update sent from the phone over a connection that keeps dropping: it goes on where it was, never from the start */
+  {
+    const page = await newPage(browser, 'phone', true);
+    await page.addInitScript(() => {
+      /* the app's side of fetching a release from GitHub, with a made-up one of 600 KB */
+      const SIZE = 600000, VER = '9.9.9', NAME = `canary-wican-pro-${VER}.bin`;
+      const rel = { tag_name: `v${VER}`, name: `CANary ${VER}`, body: '- One change', published_at: '2026-12-21T12:00:00Z', html_url: 'https://github.com/au12/CANary/releases/tag/v9.9.9',
+        assets: [{ name: NAME, size: SIZE, browser_download_url: 'https://github.com/x/fw' }, { name: 'SHA256SUMS', size: 90, browser_download_url: 'https://github.com/x/sums' }] };
+      const files = { fw: 'x'.repeat(SIZE), sums: `${'ab'.repeat(32)}  ${NAME}\n`, latest: JSON.stringify(rel) };
+      const jobs = {};
+      window.CANARY_APP_FEATURES = ['save', 'open', 'fetch'];
+      const before = window.CanaryBridge.call;
+      window.CanaryBridge.call = (kind, args) => {
+        const a = JSON.parse(args);
+        if (kind === 'fetchStart') { const id = `j${Object.keys(jobs).length}`; jobs[id] = files[a.url.split('/').pop()]; return JSON.stringify({ id }); }
+        if (kind === 'fetchStatus') return JSON.stringify({ got: jobs[a.id].length, size: jobs[a.id].length, done: true });
+        if (kind === 'fetchChunk') return JSON.stringify({ data: btoa(jobs[a.id].substr(a.offset, a.length)) });
+        if (kind === 'fetchDone') return JSON.stringify({ ok: true });
+        return before(kind, args);
+      };
+    });
+    let begins = 0, pieces = 0, finishes = 0, away = 0;
+    await page.route('**/api/**', async route => {
+      const url = route.request().url();
+      if (Date.now() < away) return route.fulfill({ status: 503, contentType: 'application/json', body: '{"ok":false,"error":"CANary isn\u2019t connected"}' });
+      if (/update\/begin/.test(url)) begins++;
+      if (/update\/chunk/.test(url)) {
+        pieces++;
+        if (pieces === 4) { away = Date.now() + 4000; return route.abort(); }                    /* lost before it got there */
+        if (pieces === 9) { await route.fetch(); away = Date.now() + 2500; return route.abort(); } /* it got there; its answer did not come back */
+      }
+      if (/update\/finish/.test(url) && ++finishes === 1) { await route.fetch(); return route.abort(); }
+      return route.continue();
+    });
+    await open(page, PARKED, '/device/update');
+    if (await page.$('[data-act=upd-phone-check]')) await page.click('[data-act=upd-phone-check]');
+    await page.waitForSelector('[data-act=upd-phone]', { timeout: 15000 });
+    await page.click('[data-act=upd-phone]');
+    await page.waitForFunction(() => /goes on from/.test(document.querySelector('#upBody').innerText), null, { timeout: 20000 });
+    await shot(page, 'phone-update-again.png');
+    await page.waitForFunction(() => /restarting with the new version|class="err"/.test(document.querySelector('#upBody').innerHTML), null, { timeout: 60000 });
+    const said = await page.innerText('#upBody');
+    check(/restarting with the new version/.test(said), `an update over a dropping connection ended with: ${said}`);
+    check(begins === 1, `the update started ${begins} times instead of going on`);
+    check(pieces >= 25 && pieces <= 27, `${pieces} pieces were sent for a firmware of 25`);
+    await page.context().close();
+  }
+
+  /* a big download over the same kind of connection comes out whole */
+  {
+    const page = await newPage(browser, 'phone', true);
+    let n = 0, away = 0;
+    await page.route('**/api/support/bundle**', async route => {
+      if (Date.now() < away) return route.fulfill({ status: 503, contentType: 'application/json', body: '{"ok":false}' });
+      if (++n === 2) { away = Date.now() + 2500; return route.abort(); }
+      return route.continue();
+    });
+    await open(page, PARKED, '/device/support');
+    await page.click('button[data-dl="/api/support/bundle"]');
+    await page.waitForFunction(() => window.__saved.length === 1, null, { timeout: 60000 });
+    const text = await page.evaluate(() => atob(window.__saved[0].data));
+    let whole = true;
+    try { JSON.parse(text); } catch (e) { whole = false; }
+    check(whole && text.length > 49152 && n >= 3, `a bundle fetched over a dropping connection is not whole (${text.length} B, ${n} requests)`);
+    await page.context().close();
+  }
+
   /* home notices: a newer version shows on top */
   {
     const page = await newPage(browser, 'desktop', false);

@@ -533,7 +533,7 @@ void cn_engine_destroy(cn_engine *e)
         free(e->report->mem);
         free(e->report);
     }
-    free(e->part_body);
+    for (int i = 0; i < CN_PARTS_KEPT; i++) free(e->parts[i].body);
     if (e->trip.active) cn_trip_end(e, "shutdown");
     cn_outbox_free(e);
     cn_trace_free(e);

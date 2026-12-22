@@ -686,6 +686,11 @@ typedef struct {
     int phones;         /* signed-in phones that collect, right now */
     char phone[24];     /* the last one's name, and when it was last heard */
     int64_t phone_ms;
+    /* who is copying which drive, so that two phones in the car take different ones */
+    struct {
+        char id[36], by[24];
+        int64_t ms;
+    } copying[3];
 } cn_outbox;
 
 /* ───────────────────────────── how the phone link has been doing (always kept) ───────────────────────────── */
@@ -717,6 +722,16 @@ typedef struct {
     int64_t last_save_ms;
     uint32_t lost;       /* lines that did not make it to storage before the ring came round */
 } cn_trace_state;
+
+/* An answer kept for a while because its later parts are asked for one by one. */
+#define CN_PARTS_KEPT 3
+#define CN_PARTS_KEPT_MS 120000
+typedef struct {
+    char *body;
+    size_t len;
+    char key[200];
+    int64_t ms; /* last asked for */
+} cn_kept_answer;
 
 typedef struct cn_engine {
     cn_platform pf;
@@ -773,11 +788,8 @@ typedef struct cn_engine {
     cn_adhoc adhoc;
     cn_discover discover;
     cn_report *report; /* the vehicle report, allocated when one is first started */
-    /* a body made for a request asked for in parts (cn_api_handle), kept for its later parts */
-    char *part_body;
-    size_t part_len;
-    char part_key[200];
-    int64_t part_ms;
+    /* bodies made for requests asked for in parts (cn_api_handle), kept for their later parts */
+    cn_kept_answer parts[CN_PARTS_KEPT];
     /* something the platform is doing that must not be cut short by sleep (a firmware update) */
     int64_t busy_until_ms;
     char busy_why[48];
