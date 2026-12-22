@@ -106,7 +106,15 @@ void cn_monitors_tick(cn_profile *p, const double *vars, double trip_time_s, dou
             }
             m->stuck_sig = -1;
         }
+        if (!m->gate_run) m->open_ms = p->tick_ms;
         if (++m->gate_run * TICK_S <= m->settle_s) continue; /* still settling */
+        if (p->slow) {
+            /* A dongle's readings are held for seconds. One from before the conditions held (the boost just before
+             * the pedal went down) says nothing about them. Glovebox judges recordings with a "#hold" line the same way. */
+            bool fresh = true;
+            for (int k = 0; k < m->nfresh && fresh; k++) fresh = p->signals[m->fresh[k]].t_ms >= m->open_ms + (int64_t)(m->settle_s * 1000);
+            if (!fresh) continue;
+        }
         double v = cn_expr_eval(m->value, vars);
         if (!(fabs(v) <= 1e30)) continue; /* no value, or none a car could produce (x/0); keeps the float samples defined */
         if (m->stat == CN_STAT_TIME_TO) {

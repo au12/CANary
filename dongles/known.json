@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "about": "OBD dongles the apps recognise. 'names' are patterns for the advertised name (? any character, * any run, case ignored); 'services' the Bluetooth LE services it may offer. 'verified' says who used it and where; an entry without it comes from how that hardware family is generally built and still wants a report (docs/dongles.md).",
+  "dongles": [
+    {"id": "veepeak-ble", "name": "Veepeak OBDCheck BLE", "names": ["VEEPEAK*"], "link": {"service": "FFF0", "notify": "FFF1", "write": "FFF2"},
+     "verified": ["2016 BMW 435i, daily since November 2026 (odometer, Android)"]},
+    {"id": "obdlink", "name": "OBDLink", "names": ["OBDLink*"], "link": {"service": "FFF0", "notify": "FFF1", "write": "FFF2"}},
+    {"id": "vgate-vlinker", "name": "Vgate vLinker / iCar", "names": ["vLinker*", "IOS-Vlink*", "Android-Vlink*", "V-LINK*", "vgate*", "iCar*"],
+     "link": {"service": "E7810A71-73AE-499D-8C15-FAA9AEF0C3F2", "notify": "BEF8D6C9-9C21-4C9E-B632-BD58C1009F9F", "write": "BEF8D6C9-9C21-4C9E-B632-BD58C1009F9F"}},
+    {"id": "carista", "name": "Carista", "names": ["Carista*"]},
+    {"id": "lelink", "name": "LELink", "names": ["LELink*"], "link": {"service": "FFE0", "notify": "FFE1", "write": "FFE1"}},
+    {"id": "viecar", "name": "Viecar", "names": ["Viecar*"]},
+    {"id": "konnwei", "name": "Konnwei", "names": ["KONNWEI*", "KW90*"]},
+    {"id": "unicarscan", "name": "UniCarScan", "names": ["UniCarScan*"]},
+    {"id": "elm-clone", "name": "ELM327 dongle", "names": ["*OBD*", "*ELM327*", "*ELM 327*", "TONWON*", "*V-Scan*"]}
+  ],
+  "services": ["FFF0", "FFE0", "18F0", "E7810A71-73AE-499D-8C15-FAA9AEF0C3F2", "6E400001-B5A3-F393-E0A9-E50E24DCCA9E", "49535343-FE7D-4AE5-8FA9-9FAFD205E455"]
+}

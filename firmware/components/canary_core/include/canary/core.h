@@ -151,6 +151,9 @@ typedef struct cn_platform {
      * cn_api_handle calls it for any /api/ path it does not know, so these routes answer the same over
      * Wi-Fi and over the phone link. Returns true when it handled the request. */
     bool (*api)(void *ctx, const struct cn_api_req *req, struct cn_api_resp *resp);
+    /* Optional: an OBD dongle with an ELM327 command set (elm.c), instead of a CAN controller of our own. Every
+     * request goes through it, after the read-only check, and polling is paced for it (vehicle.c, "slow"). */
+    struct cn_elm *elm;
 } cn_platform;
 
 /* The clock is believed only between these (2024-01-01 and 2040-01-01, UTC). A real-time clock that lost
@@ -199,6 +202,109 @@ int cn_isotp_request(const cn_platform *pf, const cn_addr *a, const uint8_t *req
 int cn_isotp_clear_codes(const cn_platform *pf, int timeout_ms);
 int cn_isotp_request_multi(const cn_platform *pf, const cn_addr *a, const uint8_t *req, int req_len,
                            cn_isotp_msg *out, int max, int timeout_ms);
+
+/* ───────────────────────────── OBD dongles with an ELM327 command set (elm.c) ───────────────────────────── */
+
+/* The byte pipe to a dongle: Bluetooth LE, classic Bluetooth or Wi-Fi, whatever the app connected. Both calls
+ * return <0 once the connection is gone. read waits up to timeout_ms for something, 0 = nothing came. */
+typedef struct {
+    void *ctx;
+    int (*write)(void *ctx, const char *data, int n);
+    int (*read)(void *ctx, char *buf, int cap, int timeout_ms);
+    int64_t (*mono_ms)(void *ctx);
+    void (*delay_ms)(void *ctx, int ms);
+} cn_serial;
+
+#define CN_ELM_BUF 4096
+#define CN_ELM_KNOWN 256
+
+/* Protocol numbers are the ELM327's own (AT SP): 1-5 the older buses, 6-9 CAN, 0 not known yet. */
+enum { CN_ELM_AUTO = 0, CN_ELM_J1850_PWM, CN_ELM_J1850_VPW, CN_ELM_ISO9141, CN_ELM_KWP_SLOW, CN_ELM_KWP_FAST,
+       CN_ELM_CAN11_500, CN_ELM_CAN29_500, CN_ELM_CAN11_250, CN_ELM_CAN29_250 };
+
+typedef struct cn_elm {
+    cn_serial io;
+    /* what it says it is */
+    char id[40];     /* AT I: "ELM327 v1.5" */
+    char device[40]; /* AT @1 */
+    char stn[40];    /* ST I, only on OBDLink's own chips */
+    bool started;    /* reset and set up on this connection */
+    /* the car's bus */
+    int proto;       /* the last protocol that worked (kept between connections by the app), 0 = none */
+    bool bus_ok;     /* it answered on this connection */
+    int bus_fails;   /* searches in a row nobody answered */
+    int64_t last_search_ms;
+    /* what this dongle cannot do, found out as it goes or given beforehand */
+    bool no_count, no_cea, no_fc, no_volt, no_filter;
+    uint8_t obd_phys; /* standard readings on the engine's own address: 0 not tried, 1 works, 2 only the broadcast works */
+    /* the set-up it has now, to send only what changes; "" = not known */
+    char sh[12], cp[4], filt[24], cea[4], fcsh[12], fcsd[12];
+    int fcsm, st, sp;
+    bool sh_default;
+    /* replies: how many frames each request brings, so the dongle need not wait for more */
+    struct { uint32_t key; uint8_t lines; } known[CN_ELM_KNOWN];
+    /* pace: a running average of what one request takes, link included, and counts */
+    float ms;
+    uint32_t requests, no_data, errors, timeouts;
+    int paced;       /* requests the average is made of, up to 20 */
+    int last_ms;
+    float vbat;
+    int64_t vbat_ms;
+    char buf[CN_ELM_BUF];
+    int len;
+    /* optional: sees every command with its answer and how long it took (debug mode, the dongle test) */
+    void (*tap)(void *ctx, const char *cmd, const char *reply, int ms);
+    void *tap_ctx;
+} cn_elm;
+
+void cn_elm_init(cn_elm *d, const cn_serial *io);
+/* A new connection, or someone else used the dongle meanwhile (then what it answered before still holds). */
+void cn_elm_connected(cn_elm *d);
+void cn_elm_forget_setup(cn_elm *d);
+/* Puts the dongle's timing back to its usual, before someone else uses it. */
+void cn_elm_release(cn_elm *d);
+/* Sends one command and waits for the prompt. The answer is in d->buf, lines separated by '\n'. Returns its
+ * length, CN_ERR_TIMEOUT when no prompt came, CN_ERR_BUS when the connection is gone. */
+int cn_elm_cmd(cn_elm *d, const char *cmd, int timeout_ms);
+/* Resets and sets up the dongle if this connection has not yet. 0, or CN_ERR_*. */
+int cn_elm_start(cn_elm *d);
+/* Finds the car's bus. Returns the protocol number, 0 when nobody answered (the car is asleep), CN_ERR_*. */
+int cn_elm_find_bus(cn_elm *d);
+bool cn_elm_is_can(int proto);
+bool cn_elm_is_29bit(int proto);
+int cn_elm_bitrate(int proto);
+const char *cn_elm_proto_name(int proto);
+/* The supply voltage it measures, at most max_age_ms old. NaN when it cannot. Causes no traffic on the car's bus. */
+float cn_elm_voltage(cn_elm *d, int max_age_ms);
+/* The same contracts as cn_isotp_request and cn_isotp_request_multi, which call these. */
+int cn_elm_request(cn_elm *d, const cn_addr *a, const uint8_t *req, int req_len, uint8_t *resp, int resp_cap, int timeout_ms,
+                   uint32_t *resp_id);
+int cn_elm_request_multi(cn_elm *d, const cn_addr *a, const uint8_t *req, int req_len, cn_isotp_msg *out, int max, int timeout_ms);
+/* Puts the messages in an answer together: CAN frames with headers, or the older buses' lines. For elm.c and the tests. */
+int cn_elm_parse(const char *text, int proto, const cn_addr *a, const uint8_t *req, cn_isotp_msg *out, int max, int *lines);
+/* NULL when the text is data; else the dongle's error in it ("NO DATA", "CAN ERROR", "?"). */
+const char *cn_elm_error(const char *text);
+
+/* ───────────────────────────── recognising a dongle, and testing one (dongle.c) ───────────────────────────── */
+
+/* How likely a Bluetooth device is an OBD dongle, from the name and services it advertises: 3 = one of the known
+ * ones, 2 = named like one, 1 = has a service such dongles use, 0 = no. label gets what to call it. known is
+ * dongles/known.json. services are UUIDs separated by commas or spaces, may be NULL. */
+int cn_dongle_likely(const char *known, const char *name, const char *services, char *label, size_t label_len);
+/* Which characteristics to talk through, best first, as JSON: [{"service":..,"notify":..,"write":..,"response":bool,"why":..}].
+ * services: [{"uuid":"FFF0","chars":[{"uuid":"FFF1","props":["notify"]}, ...]}, ...]. The caller frees it. */
+char *cn_dongle_pick(const char *known, const char *name, const char *services);
+
+/* A full test of a dongle: what it is, which commands it knows, how quick it is and, with a car behind it and the
+ * ignition on, which bus it finds and how it copes with real answers. One command per step. Reads only. */
+typedef struct cn_dongle_test cn_dongle_test;
+/* connection: JSON from the app about how it is connected (kind, name, services, MTU...), kept in the report as it is. */
+cn_dongle_test *cn_dongle_test_new(const cn_serial *io, const char *connection, const char *app, bool car);
+bool cn_dongle_test_step(cn_dongle_test *t); /* false when it is over */
+void cn_dongle_test_status(const cn_dongle_test *t, char *doing, size_t n, int *percent);
+/* {"format":"canary-dongle", ...}: summary in words, what it can do, times, every command with its answer. The caller frees it. */
+char *cn_dongle_test_report(cn_dongle_test *t);
+void cn_dongle_test_free(cn_dongle_test *t);
 
 /* ───────────────────────────── diagnostics ───────────────────────────── */
 
@@ -349,6 +455,11 @@ typedef struct {
     int64_t last_ok_ms;
     uint32_t ok_count, err_count;
     int16_t last_err;
+    int16_t group;  /* on a dongle: requests whose readings are compared with each other share a number, -1 = none */
+    bool odo;       /* the odometer's */
+    uint8_t skews;  /* on a group's first request: readings in a row that took too long to count as one moment */
+    uint32_t round; /* on a dongle: the last group reading it was asked in */
+    uint8_t dlen;   /* on a dongle: how many data bytes its answer has, once seen; 0 = not known yet, 255 = varies */
     uint8_t frozen; /* drives in a row its "moves" reading answered one exact figure; at 3 it is taken as not reported */
 } cn_request;
 
@@ -388,6 +499,9 @@ typedef struct {
     char missing[CN_ID_LEN]; /* that signal */
     int16_t mv[4];           /* signals with "moves" that its value reads directly */
     uint8_t nmv;
+    int16_t fresh[8];        /* quick readings its value uses: on a dongle one counts only when read after the conditions held */
+    uint8_t nfresh;
+    int64_t open_ms;         /* when they began to hold */
     float stuck_s;           /* time its conditions held while one of those had not changed yet this drive */
     int16_t stuck_sig;       /* which one, -1 none */
     /* accumulators (reset per trip) */
@@ -416,6 +530,8 @@ typedef struct {
     cn_signal *signals;   /* [CN_MAX_SIGNALS] */
     cn_request *requests; /* [CN_MAX_REQUESTS] */
     cn_monitor *monitors; /* [CN_MAX_MONITORS] */
+    bool slow;            /* read through a dongle: see cn_monitors_tick */
+    int64_t tick_ms;      /* the time of the tick being taken, on the clock of the signals' t_ms */
     char *resolved_json;  /* merged profile, uploaded to the server for report generation */
 } cn_profile;
 
@@ -816,6 +932,23 @@ typedef struct cn_engine {
     float bat_off_h;
     int64_t last_ext_ms;
 
+    /* pace for a dongle (vehicle.c, "slow"): what is being read together, and its values until all are in */
+    struct {
+        int hold_ms[CN_RATE__N]; /* how long a reading counts; also in the recording's header, for Glovebox */
+        bool groups_stale;
+        int group;               /* the one being read, -1 none */
+        uint32_t round;
+        int64_t started, t0;     /* when it was begun, and its first reading */
+        int nvals;
+        bool news;               /* readings came in since the calculated ones were last worked out */
+        bool odo_now;            /* the odometer is wanted before anything else */
+        struct { int16_t sig; double v; } vals[48];
+        uint32_t last_tx; int run; /* the unit asked last, and how many times in a row */
+        uint32_t skewed, batches;
+        uint16_t no_batch;       /* bit per control unit: does not answer several identifiers at once; bit 15: standard readings */
+        uint8_t batch_fails[CN_MAX_ECUS + 1];
+    } slow;
+
     cn_event events[CN_EVENTS];
     int ev_head, ev_count;
     FILE *ev_file;
@@ -842,6 +975,11 @@ typedef struct cn_engine {
     bool profile_change_pending;
 } cn_engine;
 
+/* True when requests go through a dongle instead of our own CAN controller. */
+static inline bool cn_adapter(const cn_engine *e) { return e->pf.elm || e->pf.request; }
+/* How long a reading of this rate counts after it was read, in ms; 0 = for good. */
+int cn_hold_ms(const cn_engine *e, int rate);
+
 int cn_dtc_severity(const cn_engine *e);
 void cn_json_findings(cn_engine *e, cn_jw *w); /* monitors with a result */
 void cn_json_dtcs(cn_engine *e, cn_jw *w);
@@ -858,6 +996,10 @@ void cn_engine_destroy(cn_engine *e);
 void cn_engine_save_config(cn_engine *e);
 /* Vehicle side: call in a loop from one task. Blocks at most a few hundred ms. */
 void cn_vehicle_step(cn_engine *e);
+/* The app knows the car is awake (its Bluetooth came up, the dongle just connected): look for it now. */
+void cn_engine_wake(cn_engine *e);
+/* Sets the hold times for the pace the dongle has shown so far. At the start of each drive, before its header. */
+void cn_slow_holds(cn_engine *e);
 /* Server side: call every second or so from another task. */
 void cn_sync_step(cn_engine *e);
 void cn_net_update(cn_engine *e, const cn_net_status *st);

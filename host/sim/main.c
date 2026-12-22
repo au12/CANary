@@ -15,6 +15,7 @@
  *
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "host_platform.h"
+#include "simelm.h"
 #include "link_server.h"
 
 #include <pthread.h>
@@ -93,6 +94,9 @@ int main(int argc, char **argv)
     const char *glovebox = NULL, *key = NULL;
     double speed = 1, ff = 0, days = 0, wear = 0;
     link_opts lo = {.mtu = 247};
+    int dongle = -1; /* read the car through a simulated ELM327 dongle this many ms away, like the phone apps do */
+    static simelm_cfg ec;
+    static cn_elm elm;
     for (int i = 1; i + 1 < argc; i += 2) {
         const char *k = argv[i], *v = argv[i + 1];
         if (!strcmp(k, "--port")) port = atoi(v);
@@ -111,6 +115,8 @@ int main(int argc, char **argv)
         else if (!strcmp(k, "--vehicle")) vehicle = atoi(v);
         else if (!strcmp(k, "--key")) key = v;
         else if (!strcmp(k, "--koeo")) koeo = atoi(v);
+        else if (!strcmp(k, "--dongle")) dongle = atoi(v);
+        else if (!strcmp(k, "--bus")) ec.legacy = atoi(v);
         else if (!strcmp(k, "--link")) lo.port = atoi(v);
         else if (!strcmp(k, "--link-mtu")) lo.mtu = atoi(v);
         else if (!strcmp(k, "--link-kbps")) lo.kbps = atof(v);
@@ -160,6 +166,12 @@ int main(int argc, char **argv)
     if (ff > 0) {
         g_h->wall_base = start_wall; /* history ends now */
         g_h->hold_clock = true;      /* a real server would otherwise pull the replayed past into the present */
+    }
+    if (dongle >= 0) {
+        ec.latency_ms = dongle;
+        cn_serial io = simelm_serial(simelm_create(g_h, &ec));
+        cn_elm_init(&elm, &io);
+        g_h->pf.elm = &elm;
     }
     g_e = cn_engine_create(&g_h->pf, host_profile_loader, (void *)profiles, "canary-51m0a7", "simulator");
     if (!g_e) return 1;

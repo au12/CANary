@@ -328,6 +328,11 @@ typedef struct {
 static void note_moves_in(void *ctx, int var)
 {
     moves_ctx *c = ctx;
+    if (var >= 0 && var < c->p->nsignals && c->p->signals[var].rate <= CN_RATE_MED && c->m->nfresh < (int)(sizeof(c->m->fresh) / sizeof(c->m->fresh[0]))) {
+        bool had = false;
+        for (int i = 0; i < c->m->nfresh; i++) had |= c->m->fresh[i] == var;
+        if (!had) c->m->fresh[c->m->nfresh++] = (int16_t)var;
+    }
     if (var < 0 || var >= c->p->nsignals || !c->p->signals[var].moves) return;
     for (int i = 0; i < c->m->nmv; i++)
         if (c->m->mv[i] == var) return;

@@ -33,6 +33,7 @@ typedef struct {
     double battery_soc;     /* the battery monitor's charge at the first start, percent (default 78) */
     double oil_wear_km;     /* the cluster's oil wear counter at the start (default 120) */
     double oil_reset_km;    /* odometer reading at which the oil service is reset on the dash (0 = never) */
+    bool no_multi;          /* answers one identifier per request only, as some control units do */
     double pump_effort;     /* extra fuel pump drive under load, percent (a weak pump, 25 = near its limit) */
 } simcar_cfg;
 

@@ -751,6 +751,22 @@ static void engine_request(simcar *c, const uint8_t *req, int len, bool function
     switch (req[0]) {
     case 0x01:
         if (len < 2) return;
+        if (len > 2) { /* up to six readings in one request: those it has, one after the other */
+            int o = 1;
+            if (c->cfg.no_multi) {
+                if (!functional) negative(c, resp_id, ext, 0x01, 0x13);
+                return;
+            }
+            out[0] = 0x41;
+            for (int i = 1; i < len; i++) {
+                n = obd_pid(c, req[i], out + o + 1);
+                if (n < 0) continue;
+                out[o] = req[i];
+                o += n + 1;
+            }
+            if (o > 1) respond(c, resp_id, fc_id, ext, out, o);
+            return;
+        }
         n = obd_pid(c, req[1], out + 2);
         if (n < 0) {
             if (!functional) negative(c, resp_id, ext, 0x01, 0x12);
@@ -870,6 +886,26 @@ static void engine_request(simcar *c, const uint8_t *req, int len, bool function
             return;
         }
         uint16_t did = (uint16_t)((req[1] << 8) | req[2]);
+        if (len > 3) { /* several identifiers at once */
+            int o = 1;
+            if (c->cfg.no_multi || len % 2 == 0) {
+                negative(c, resp_id, ext, 0x22, 0x13);
+                return;
+            }
+            out[0] = 0x62;
+            for (int i = 1; i + 1 < len && o < 90; i += 2) {
+                n = engine_did(c, (uint16_t)((req[i] << 8) | req[i + 1]), out + o + 2);
+                if (n < 0) continue;
+                out[o] = req[i];
+                out[o + 1] = req[i + 1];
+                o += n + 2;
+            }
+            if (o > 1)
+                respond(c, resp_id, fc_id, ext, out, o);
+            else
+                negative(c, resp_id, ext, 0x22, 0x31);
+            return;
+        }
         n = engine_did(c, did, out + 3);
         if (n < 0) {
             negative(c, resp_id, ext, 0x22, 0x31);

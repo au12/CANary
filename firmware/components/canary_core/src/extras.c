@@ -481,7 +481,7 @@ const char *cn_discover_start(cn_engine *e, const cn_addr *unit, const char *nam
                                                          : "The car is not answering. Switch the ignition on (engine off).";
     if (to < from || to - from > 4095) return "Choose a range of at most 4096 identifiers (for example 1000 to 1FFF).";
     if (unit->ea && !unit->rx) return "That unit needs its reply address.";
-    if (!unit->rx && (unit->ext || e->pf.request)) return "Give the address the unit answers from too (Reply from).";
+    if (!unit->rx && (unit->ext || (e->pf.request && !e->pf.elm))) return "Give the address the unit answers from too (Reply from).";
     if (!e->discover.found) e->discover.found = calloc(CN_DISCOVER_MAX, sizeof(cn_found));
     if (!e->discover.found) return "Not enough memory.";
     lock(e);

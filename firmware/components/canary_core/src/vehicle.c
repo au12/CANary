@@ -194,6 +194,7 @@ static void recompute_needed(cn_engine *e)
         cn_signal *s = &p->signals[i];
         s->active = -1;
         bool probing = false;
+        if (s->extended && cn_adapter(e)) continue; /* readings no check uses would take the time of those they do */
         for (int k = 0; k < s->nsrc; k++)
             if (s->src[k].req >= 0 && !s->extended) p->requests[s->src[k].req].ext = false;
         for (int k = 0; k < s->nsrc && s->active < 0; k++) {
@@ -219,6 +220,7 @@ static void recompute_needed(cn_engine *e)
     for (int i = 0; i < p->nrequests; i++)
         if (p->requests[i].needed && p->requests[i].sup == CN_SUP_UNKNOWN) pending++;
     e->probe_pending = pending;
+    e->slow.groups_stale = true;
     /* monitors whose inputs this car will never provide say so instead of waiting forever */
     for (int i = 0; i < p->nmonitors; i++) {
         cn_monitor *m = &p->monitors[i];
@@ -414,6 +416,11 @@ static bool load_profile(cn_engine *e, const char *id)
     e->fuel_level_sig = cn_profile_signal_index(p, "fuel_level");
     e->mil_sig = cn_profile_signal_index(p, "mil");
     e->rr_cursor = 0;
+    e->slow.group = -1;
+    e->slow.nvals = 0;
+    e->slow.no_batch = 0;
+    memset(e->slow.batch_fails, 0, sizeof(e->slow.batch_fails));
+    for (int i = 0; i < p->nrequests; i++) p->requests[i].group = -1;
     for (int i = 0; i < p->nsignals; i++) vars[i] = NAN;
     cn_monitors_reset(p);
     apply_pid_support(e);
@@ -474,6 +481,29 @@ void cn_engine_reload_profile(cn_engine *e)
 
 /* ───────────── engine lifecycle ───────────── */
 
+/* Debug mode's record of the talk with a dongle, without what identifies the car. */
+static void elm_tap(void *ctx, const char *cmd, const char *reply, int ms)
+{
+    cn_engine *e = ctx;
+    if (!e->trace.on) return;
+    char one[120];
+    if (!strncmp(cmd, "0902", 4) || !strncmp(cmd, "22F1", 4)) {
+        snprintf(one, sizeof(one), "(%d characters, identifies the car)", (int)strlen(reply));
+    } else {
+        cn_strlcpy(one, reply, sizeof(one));
+        for (char *c = one; *c; c++)
+            if (*c == '\n') *c = '|';
+    }
+    cn_trace(e, "elm", "%s = %s, %d ms", cmd, one, ms);
+}
+
+void cn_engine_wake(cn_engine *e)
+{
+    lock(e);
+    e->wake_request = true;
+    unlock(e);
+}
+
 cn_engine *cn_engine_create(const cn_platform *pf, cn_profile_loader loader, void *loader_ctx, const char *device_id,
                             const char *board)
 {
@@ -495,6 +525,12 @@ cn_engine *cn_engine_create(const cn_platform *pf, cn_profile_loader loader, voi
     e->bat_off_h = NAN;
     e->rpm_sig = e->speed_sig = e->odo_sig = e->fuel_rate_sig = e->fuel_level_sig = e->mil_sig = -1;
     e->last_ui_ms = -1000000;
+    e->slow.group = -1;
+    if (e->pf.elm && !e->pf.elm->tap) {
+        e->pf.elm->tap = elm_tap;
+        e->pf.elm->tap_ctx = e;
+    }
+    cn_slow_holds(e);
     cn_config_defaults(&e->cfg);
     char *cfg = pf->kv_load ? pf->kv_load(pf->ctx, "config") : NULL;
     if (cfg) cn_config_from_json(&e->cfg, cfg);
@@ -585,9 +621,11 @@ void cn_signal_update(cn_engine *e, int idx, double value, int64_t now)
         /* A reading that has not changed is written again only often enough to show it is still alive:
          * whoever reads the log holds each value until it goes stale (cn_rate_stale_ms). This roughly
          * halves the size of a recording without losing anything. */
-        int stale = cn_rate_stale_ms[s->rate];
+        int stale = cn_hold_ms(e, s->rate);
         int repeat = stale ? stale * 2 / 5 : 60000;
-        if (!s->logged || value != s->log_value || now - s->log_t >= repeat) {
+        /* through a dongle readings are few, and when each was taken matters to the checks: all are written */
+        bool every = cn_adapter(e) && s->active >= 0 && s->src[s->active].kind != CN_SRC_DEVICE;
+        if (!s->logged || every || value != s->log_value || now - s->log_t >= repeat) {
             cn_trip_sample(e, idx, value, now);
             s->logged = true;
             s->log_value = value;
@@ -605,9 +643,37 @@ static void build_vars(cn_engine *e, int64_t now)
     cn_profile *p = e->profile;
     for (int i = 0; i < p->nsignals; i++) {
         cn_signal *s = &p->signals[i];
-        int stale = cn_rate_stale_ms[s->rate];
+        int stale = cn_hold_ms(e, s->rate);
         e->vars[i] = (s->valid && (stale == 0 || now - s->t_ms <= stale)) ? s->value : NAN;
     }
+}
+
+typedef struct {
+    const cn_profile *p;
+    int64_t newest;
+} newest_ctx;
+
+static void newest_visit(void *ctx, int var)
+{
+    newest_ctx *c = ctx;
+    if (c->p->signals[var].valid && c->p->signals[var].t_ms > c->newest) c->newest = c->p->signals[var].t_ms;
+}
+
+/* Calculated signals through a dongle: worked out when something they are made of was read, and as old as that. */
+static void update_calculated(cn_engine *e, int64_t now)
+{
+    cn_profile *p = e->profile;
+    build_vars(e, now);
+    for (int i = 0; i < p->nsignals; i++) {
+        cn_signal *s = &p->signals[i];
+        if (s->active < 0 || s->src[s->active].kind != CN_SRC_CALC) continue;
+        newest_ctx c = {p, -1};
+        cn_expr_vars(s->src[s->active].calc, newest_visit, &c);
+        if (c.newest >= 0 && s->valid && c.newest <= s->t_ms) continue;
+        cn_signal_update(e, i, cn_expr_eval(s->src[s->active].calc, e->vars), now);
+        if (s->valid && s->t_ms == now) e->vars[i] = s->value;
+    }
+    e->slow.news = false;
 }
 
 /* Device-side and calculated signals, once a second. */
@@ -620,7 +686,7 @@ static void update_derived(cn_engine *e, int64_t now)
         if (s->active < 0) continue;
         cn_source *src = &s->src[s->active];
         if (src->kind == CN_SRC_CALC) {
-            cn_signal_update(e, i, cn_expr_eval(src->calc, e->vars), now);
+            if (!cn_adapter(e)) cn_signal_update(e, i, cn_expr_eval(src->calc, e->vars), now);
         } else if (src->kind == CN_SRC_DEVICE) {
             if (src->code == CN_DEV_VBAT)
                 cn_signal_update(e, i, e->vbat, now);
@@ -632,6 +698,23 @@ static void update_derived(cn_engine *e, int64_t now)
                 cn_signal_update(e, i, (now - e->trip.start_mono) / 1000.0, now);
         }
     }
+}
+
+int cn_hold_ms(const cn_engine *e, int rate) { return e->slow.hold_ms[rate]; }
+
+/* Through a dongle a reading comes round every few seconds instead of many times a second, so it has to
+ * count for longer. How long depends on the dongle; the drive's header says it, and Glovebox judges the
+ * recording with the same figures. */
+void cn_slow_holds(cn_engine *e)
+{
+    static const int quick[CN_RATE__N] = {5000, 9000, 40000, 240000, 0}, usual[CN_RATE__N] = {8000, 16000, 60000, 300000, 0},
+                     slow[CN_RATE__N] = {12000, 24000, 90000, 360000, 0};
+    const int *h = cn_rate_stale_ms;
+    if (cn_adapter(e)) {
+        float ms = e->pf.elm ? e->pf.elm->ms : 0;
+        h = ms <= 0 ? usual : ms < 90 ? quick : ms < 220 ? usual : slow;
+    }
+    memcpy(e->slow.hold_ms, h, sizeof(e->slow.hold_ms));
 }
 
 int cn_dtc_severity(const cn_engine *e)
@@ -781,7 +864,8 @@ static void note_obd_units(cn_engine *e, const cn_isotp_msg *msgs, int n)
 /* 0 = no answer, 1 = protocol found, -1 = nobody acknowledged (wrong bit rate or bus asleep) */
 static int try_protocol(cn_engine *e, int bitrate, bool ext)
 {
-    if (!open_can(e, bitrate)) return -1;
+    if (e->pf.elm) e->can_bitrate = bitrate;
+    else if (!open_can(e, bitrate)) return -1;
     static cn_isotp_msg msgs[6]; /* only the vehicle task detects */
     cn_addr a = {.tx = ext ? 0x18DB33F1u : 0x7DF, .rx = 0, .ext = ext};
     uint8_t req[2] = {0x01, 0x00};
@@ -803,6 +887,15 @@ static int try_protocol(cn_engine *e, int bitrate, bool ext)
 static bool detect(cn_engine *e)
 {
     cn_profile *p = e->profile;
+    if (e->pf.elm) {
+        /* the dongle finds the bus itself, older ones included */
+        int proto = cn_elm_find_bus(e->pf.elm);
+        if (proto <= 0) return false;
+        int rate = cn_elm_bitrate(proto);
+        if (try_protocol(e, rate ? rate : 500000, cn_elm_is_29bit(proto)) != 1) return false;
+        cn_log(e, 'i', "Found through the dongle: %s", cn_elm_proto_name(proto));
+        return true;
+    }
     int pinned_rate = p->can_bitrate, pinned_bits = p->can_id_bits;
     int rates[2] = {e->can_bitrate ? e->can_bitrate : 500000, 0};
     rates[1] = rates[0] == 500000 ? 250000 : 500000;
@@ -1057,37 +1150,24 @@ static void decode(cn_engine *e, int ri, const uint8_t *resp, int len, int64_t n
             }
             continue;
         }
+        if (e->slow.group >= 0 && r->group == e->slow.group) {
+            /* compared with others of its group: they count together, once all are in */
+            if (e->slow.nvals < (int)(sizeof(e->slow.vals) / sizeof(e->slow.vals[0]))) {
+                e->slow.vals[e->slow.nvals].sig = (int16_t)i;
+                e->slow.vals[e->slow.nvals++].v = v;
+            }
+            continue;
+        }
         cn_signal_update(e, i, v, now);
+        e->slow.news = true;
     }
 }
 
-static void poll_one(cn_engine *e, int64_t now, bool heartbeat_only)
+/* What came back for one request: the reading, or what its silence says about it. */
+static void take_answer(cn_engine *e, int ri, const uint8_t *req, int rl, const uint8_t *resp, int n, int64_t now, bool heartbeat_only)
 {
-    cn_profile *p = e->profile;
-    int ri = choose_request(e, now, heartbeat_only);
-    if (ri < 0) {
-        e->pf.delay_ms(e->pf.ctx, heartbeat_only ? 100 : 20);
-        return;
-    }
-    cn_request *r = &p->requests[ri];
-    if (r->ext) e->last_ext_ms = now;
-    cn_addr a = addr_for(e, r->ecu);
-    uint8_t req[3], resp[128];
-    int rl;
-    if (r->mode == 0x22) {
-        req[0] = 0x22;
-        req[1] = (uint8_t)(r->code >> 8);
-        req[2] = (uint8_t)r->code;
-        rl = 3;
-    } else {
-        req[0] = r->mode;
-        req[1] = (uint8_t)r->code;
-        rl = 2;
-    }
+    cn_request *r = &e->profile->requests[ri];
     bool was_unknown = r->sup == CN_SUP_UNKNOWN;
-    e->bus_tx++;
-    int n = cn_isotp_request(&e->pf, &a, req, rl, resp, sizeof(resp), was_unknown ? PROBE_TIMEOUT_MS : REQ_TIMEOUT_MS, NULL);
-    now = now_ms(e);
     int period = cn_rate_period_ms[r->rate];
     lock(e);
     bool echo_ok = n > rl - 1 && (r->mode == 0x22 ? (resp[1] == req[1] && resp[2] == req[2]) : resp[1] == req[1]);
@@ -1099,6 +1179,10 @@ static void poll_one(cn_engine *e, int64_t now, bool heartbeat_only)
         r->ok_count++;
         r->last_ok_ms = now;
         r->last_err = 0;
+        if (cn_adapter(e)) {
+            int skip = r->mode == 0x22 ? 3 : 2, dl = n - skip;
+            r->dlen = dl < 1 || dl > 254 || (r->dlen && r->dlen != dl) ? 255 : (uint8_t)dl;
+        }
         if (was_unknown) {
             r->sup = CN_SUP_OK;
             e->support_dirty = true;
@@ -1109,7 +1193,7 @@ static void poll_one(cn_engine *e, int64_t now, bool heartbeat_only)
     } else {
         r->err_count++;
         r->last_err = (int16_t)(n > 0 ? CN_ERR_PROTO : n);
-        bool alive = now - e->last_response_ms < 1500;
+        bool alive = now - e->last_response_ms < (cn_adapter(e) ? 6000 : 1500);
         if (CN_IS_NRC(n)) {
             int nrc = CN_NRC_OF(n);
             e->last_response_ms = now; /* a refusal still proves the control unit is awake */
@@ -1143,6 +1227,350 @@ static void poll_one(cn_engine *e, int64_t now, bool heartbeat_only)
     unlock(e);
 }
 
+static int build_request(const cn_request *r, uint8_t *req)
+{
+    if (r->mode == 0x22) {
+        req[0] = 0x22;
+        req[1] = (uint8_t)(r->code >> 8);
+        req[2] = (uint8_t)r->code;
+        return 3;
+    }
+    req[0] = r->mode;
+    req[1] = (uint8_t)r->code;
+    return 2;
+}
+
+static void ask_one(cn_engine *e, int ri, bool heartbeat_only)
+{
+    cn_request *r = &e->profile->requests[ri];
+    cn_addr a = addr_for(e, r->ecu);
+    uint8_t req[3], resp[128];
+    int rl = build_request(r, req);
+    e->bus_tx++;
+    int n = cn_isotp_request(&e->pf, &a, req, rl, resp, sizeof(resp), r->sup == CN_SUP_UNKNOWN ? PROBE_TIMEOUT_MS : REQ_TIMEOUT_MS, NULL);
+    take_answer(e, ri, req, rl, resp, n, now_ms(e), heartbeat_only);
+}
+
+/* ───────────── polling through a dongle ─────────────
+ *
+ * A dongle brings 3 to 20 answers a second, not a hundred. Three things make that enough for the checks:
+ *   - Everything has its turn: what is latest for its own pace goes first, so quick readings are not
+ *     pushed aside by slower ones that are always overdue.
+ *   - Several readings go into one request where the control unit answers that (up to 6 standard ones, 3
+ *     manufacturer ones). It is tried once their lengths are known, and dropped for a unit that refuses.
+ *   - Readings that a check compares (boost wanted and boost delivered, one cylinder with the others) are
+ *     read one right after the other and count from the same moment. Taken seconds apart, a car that is
+ *     merely accelerating looks like one with a boost leak. If they take too long, they are thrown away. */
+
+#define SKEW_MAX_MS 500 /* host/tests: a healthy car gets no finding from any dongle, however slow; at 1500 it did */
+#define SKEW_GIVE_UP 12
+#define BATCH_MAX 6
+#define GROUP_MAX 14
+static const int k_slow_period[CN_RATE__N] = {1500, 6000, 25000, 90000, 1};
+
+typedef struct {
+    cn_engine *e;
+    int16_t *parent;
+    int first, depth;
+} group_ctx;
+
+static int group_root(int16_t *parent, int i)
+{
+    while (parent[i] != i) i = parent[i] = parent[parent[i]];
+    return i;
+}
+
+static void group_visit(void *ctx, int var)
+{
+    group_ctx *g = ctx;
+    cn_signal *s = &g->e->profile->signals[var];
+    if (s->active < 0 || g->depth > 4) return;
+    cn_source *src = &s->src[s->active];
+    if (src->kind == CN_SRC_CALC) {
+        g->depth++;
+        cn_expr_vars(src->calc, group_visit, g);
+        g->depth--;
+        return;
+    }
+    if (src->req < 0 || g->e->profile->requests[src->req].rate > CN_RATE_MED) return;
+    if (g->first < 0) {
+        g->first = src->req;
+        return;
+    }
+    int a = group_root(g->parent, g->first), b = group_root(g->parent, src->req);
+    if (a != b) g->parent[b] = (int16_t)a;
+}
+
+/* Which requests have to be read together: those that end up in the same check's value. */
+static void build_groups(cn_engine *e)
+{
+    cn_profile *p = e->profile;
+    e->slow.groups_stale = false;
+    e->slow.group = -1;
+    e->slow.nvals = 0;
+    int16_t *parent = malloc(sizeof(int16_t) * 2 * (size_t)(p->nrequests ? p->nrequests : 1));
+    if (!parent) return;
+    int16_t *count = parent + p->nrequests;
+    for (int i = 0; i < p->nrequests; i++) {
+        parent[i] = (int16_t)i;
+        count[i] = 0;
+    }
+    for (int i = 0; i < p->nmonitors; i++) {
+        cn_monitor *m = &p->monitors[i];
+        if (!m->enabled || m->unavailable || !m->value) continue;
+        group_ctx g = {e, parent, -1, 0};
+        cn_expr_vars(m->value, group_visit, &g);
+    }
+    for (int i = 0; i < p->nrequests; i++) count[group_root(parent, i)]++;
+    for (int i = 0; i < p->nrequests; i++) {
+        int root = group_root(parent, i);
+        p->requests[i].group = count[root] > 1 && count[root] <= GROUP_MAX ? (int16_t)root : -1;
+        p->requests[i].round = 0;
+        p->requests[i].odo = false;
+    }
+    free(parent);
+    if (e->odo_sig >= 0 && p->signals[e->odo_sig].active >= 0) {
+        int ri = p->signals[e->odo_sig].src[p->signals[e->odo_sig].active].req;
+        if (ri >= 0) p->requests[ri].odo = true;
+    }
+}
+
+/* The address a control unit's requests go to: standard and manufacturer readings of the engine share one. */
+static uint32_t unit_tx(cn_engine *e, int ecu)
+{
+    cn_addr a = addr_for(e, ecu);
+    if (ecu == 0 && a.rx) return a.ext ? 0x18DA00F1u | (a.rx & 0xFF) << 8 : a.rx - 8;
+    return a.tx | (uint32_t)a.ta << 12;
+}
+
+static double lateness(const cn_request *r, int64_t now)
+{
+    if (r->rate == CN_RATE_ONCE) return r->ok_count ? 0 : 1.5;
+    if (!r->last_ok_ms || !r->next_ms) return 3; /* never read, or wanted now (the drive begins or the engine has stopped) */
+    return (double)(now - r->last_ok_ms) / k_slow_period[r->rate];
+}
+
+static int no_batch_bit(const cn_request *r) { return r->mode == 0x22 ? r->ecu % 15 : 15; }
+static uint8_t *batch_fails(cn_engine *e, const cn_request *r) { return &e->slow.batch_fails[r->mode == 0x22 ? r->ecu : CN_MAX_ECUS]; }
+
+static bool can_batch(cn_engine *e, const cn_request *r)
+{
+    return (r->mode == 0x01 || r->mode == 0x22) && r->sup == CN_SUP_OK && r->dlen && r->dlen <= 24 && !(e->slow.no_batch >> no_batch_bit(r) & 1);
+}
+
+/* Several readings of one unit in one request. What it leaves out is asked for on its own. */
+static void ask_batch(cn_engine *e, const int *idx, int k)
+{
+    cn_profile *p = e->profile;
+    if (k == 1) {
+        ask_one(e, idx[0], false);
+        return;
+    }
+    cn_request *r0 = &p->requests[idx[0]];
+    const int w = r0->mode == 0x22 ? 2 : 1;
+    cn_addr a = addr_for(e, r0->ecu);
+    uint8_t req[8], resp[160];
+    int rl = 0;
+    req[rl++] = r0->mode;
+    for (int i = 0; i < k; i++) {
+        uint16_t code = p->requests[idx[i]].code;
+        if (w == 2) req[rl++] = (uint8_t)(code >> 8);
+        req[rl++] = (uint8_t)code;
+    }
+    e->bus_tx++;
+    int n = cn_isotp_request(&e->pf, &a, req, rl, resp, sizeof(resp), REQ_TIMEOUT_MS, NULL);
+    int64_t now = now_ms(e);
+    bool taken[BATCH_MAX] = {false};
+    int got = 0;
+    for (int pos = 1; n > 0 && pos + w < n;) {
+        uint16_t code = w == 2 ? (uint16_t)(resp[pos] << 8 | resp[pos + 1]) : resp[pos];
+        int i = 0;
+        while (i < k && (taken[i] || p->requests[idx[i]].code != code)) i++;
+        if (i == k) break;
+        int dl = p->requests[idx[i]].dlen;
+        if (pos + w + dl > n) break;
+        uint8_t one[32], ask[3];
+        one[0] = r0->mode + 0x40;
+        memcpy(one + 1, resp + pos, (size_t)(w + dl));
+        take_answer(e, idx[i], ask, build_request(&p->requests[idx[i]], ask), one, 1 + w + dl, now, false);
+        taken[i] = true;
+        got++;
+        pos += w + dl;
+    }
+    uint8_t *fails = batch_fails(e, r0);
+    if (got == k) {
+        *fails = 0;
+        e->slow.batches++;
+        return;
+    }
+    if (n == CN_ERR_BUS) { /* the connection or the car, not the request */
+        e->bus_err++;
+        e->consecutive_timeouts++;
+        return;
+    }
+    int first = 0;
+    while (taken[first]) first++;
+    if (n == CN_ERR_TIMEOUT) { /* does it ignore such requests, or has the car gone to sleep? */
+        int64_t heard = e->last_response_ms;
+        ask_one(e, idx[first], false);
+        if (e->last_response_ms == heard) return;
+        taken[first] = true;
+    }
+    if (++*fails >= 3) {
+        e->slow.no_batch |= (uint16_t)(1u << no_batch_bit(r0));
+        cn_log(e, 'i', "%s answers one %s at a time", r0->mode == 0x22 ? p->ecus[r0->ecu].name : "The engine", r0->mode == 0x22 ? "identifier" : "standard reading");
+    }
+    for (int i = 0; i < k; i++)
+        if (!taken[i]) ask_one(e, idx[i], false);
+}
+
+static int batch_limit(cn_engine *e, const cn_request *r)
+{
+    if (r->mode == 0x01) return cn_elm_is_can(e->pf.elm ? e->pf.elm->proto : CN_ELM_CAN11_500) ? BATCH_MAX : 1;
+    return addr_for(e, r->ecu).ea ? 2 : 3;
+}
+
+/* The next part of the group being read; at its end, all of its values at once. */
+static void group_step(cn_engine *e)
+{
+    cn_profile *p = e->profile;
+    int idx[BATCH_MAX], k = 0, limit = 1;
+    for (int i = 0; i < p->nrequests && k < limit; i++) {
+        cn_request *r = &p->requests[i];
+        if (r->group != e->slow.group || !r->needed || r->sup != CN_SUP_OK || r->round == e->slow.round) continue;
+        if (k == 0) {
+            limit = can_batch(e, r) ? batch_limit(e, r) : 1;
+        } else if (r->ecu != p->requests[idx[0]].ecu || r->mode != p->requests[idx[0]].mode || !can_batch(e, r)) {
+            continue;
+        }
+        r->round = e->slow.round;
+        idx[k++] = i;
+    }
+    if (k) {
+        e->slow.last_tx = unit_tx(e, p->requests[idx[0]].ecu);
+        int64_t before = now_ms(e);
+        ask_batch(e, idx, k);
+        if (!e->slow.t0) e->slow.t0 = before + (now_ms(e) - before) / 2;
+        return;
+    }
+    int64_t now = now_ms(e);
+    lock(e);
+    bool whole = true; /* one that did not answer leaves the others nothing to be compared with */
+    for (int i = 0; i < p->nrequests && whole; i++) {
+        cn_request *r = &p->requests[i];
+        if (r->group == e->slow.group && r->needed && r->sup == CN_SUP_OK && r->last_ok_ms < e->slow.started) whole = false;
+    }
+    if (whole && e->slow.nvals && now - e->slow.t0 > SKEW_MAX_MS) {
+        e->slow.skewed++;
+        cn_request *root = &p->requests[e->slow.group];
+        if (root->skews < 255) root->skews++;
+        if (e->slow.skewed == 20) cn_log(e, 'w', "This dongle is too slow for readings that are compared with each other; some checks go without");
+    } else if (whole) {
+        p->requests[e->slow.group].skews = 0;
+        for (int i = 0; i < e->slow.nvals; i++) cn_signal_update(e, e->slow.vals[i].sig, e->slow.vals[i].v, now);
+        e->slow.news = true;
+    }
+    e->slow.nvals = 0;
+    e->slow.group = -1;
+    unlock(e);
+}
+
+static void slow_poll(cn_engine *e, int64_t now)
+{
+    cn_profile *p = e->profile;
+    if (e->slow.groups_stale && e->slow.group < 0) build_groups(e);
+    if (e->slow.group >= 0) {
+        group_step(e);
+        return;
+    }
+    if (e->slow.odo_now) {
+        /* the engine has just stopped and the car goes to sleep in a moment: the drive's last odometer reading first */
+        e->slow.odo_now = false;
+        cn_source *o = e->odo_sig >= 0 && p->signals[e->odo_sig].active >= 0 ? &p->signals[e->odo_sig].src[p->signals[e->odo_sig].active] : NULL;
+        if (o && o->req >= 0) {
+            ask_one(e, o->req, false);
+            return;
+        }
+    }
+    int best = -1, unknown = -1;
+    double best_score = 0;
+    e->pick_count++;
+    for (int i = 0; i < p->nrequests; i++) {
+        cn_request *r = &p->requests[i];
+        if (!r->needed || r->ext || r->sup == CN_SUP_NO) continue;
+        bool near = unit_tx(e, r->ecu) == e->slow.last_tx;
+        if (r->sup == CN_SUP_UNKNOWN) {
+            if (now >= r->next_ms && (unknown < 0 || (near && unit_tx(e, p->requests[unknown].ecu) != e->slow.last_tx))) unknown = i;
+            continue;
+        }
+        double late = lateness(r, now);
+        if (r->group >= 0 && p->requests[r->group].skews > SKEW_GIVE_UP) late *= 0.05; /* never quick enough: now and then is plenty */
+        if (r->odo) late *= 2.5; /* the car may go to sleep without a word: the last reading should be a recent one */
+        if (late < (r->rate == CN_RATE_FAST ? 0.3 : 0.6)) continue;
+        if (!r->last_err && now < r->next_ms && r->rate == CN_RATE_ONCE) continue;
+        if (r->last_err && now < r->next_ms) continue;
+        if (near && e->slow.run < 16) late += 1; /* turning to another unit costs several commands */
+        if (late > best_score) {
+            best_score = late;
+            best = i;
+        }
+    }
+    if (unknown >= 0 && (best < 0 || e->pick_count % 2 == 0)) {
+        /* what a new car answers is found out in between, so the drive's first minutes are not lost to it */
+        uint32_t tx = unit_tx(e, p->requests[unknown].ecu);
+        e->slow.run = tx == e->slow.last_tx ? e->slow.run + 1 : 0;
+        e->slow.last_tx = tx;
+        ask_one(e, unknown, false);
+        return;
+    }
+    if (best < 0) {
+        e->pf.delay_ms(e->pf.ctx, 50);
+        return;
+    }
+    cn_request *r = &p->requests[best];
+    uint32_t tx = unit_tx(e, r->ecu);
+    e->slow.run = tx == e->slow.last_tx ? e->slow.run + 1 : 0;
+    e->slow.last_tx = tx;
+    if (r->group >= 0) {
+        e->slow.group = r->group;
+        e->slow.round++;
+        e->slow.started = now;
+        e->slow.t0 = 0;
+        e->slow.nvals = 0;
+        group_step(e);
+        return;
+    }
+    int idx[BATCH_MAX] = {best}, k = 1, limit = can_batch(e, r) ? batch_limit(e, r) : 1, bytes = r->dlen;
+    for (int i = 0; i < p->nrequests && k < limit; i++) {
+        cn_request *q = &p->requests[i];
+        if (i == best || q->ecu != r->ecu || q->mode != r->mode || q->group >= 0 || !q->needed || q->ext || !can_batch(e, q)) continue;
+        if (lateness(q, now) < (q->rate == CN_RATE_FAST ? 0.3 : 0.5) || (q->rate == CN_RATE_ONCE && q->ok_count) || bytes + q->dlen > 110) continue;
+        bytes += q->dlen;
+        idx[k++] = i;
+    }
+    ask_batch(e, idx, k);
+}
+
+static void poll_one(cn_engine *e, int64_t now, bool heartbeat_only)
+{
+    if (cn_adapter(e) && !heartbeat_only) {
+        slow_poll(e, now);
+        if (e->slow.news && e->slow.group < 0) {
+            lock(e);
+            update_calculated(e, now_ms(e));
+            unlock(e);
+        }
+        return;
+    }
+    int ri = choose_request(e, now, heartbeat_only);
+    if (ri < 0) {
+        e->pf.delay_ms(e->pf.ctx, heartbeat_only ? 100 : 20);
+        return;
+    }
+    if (e->profile->requests[ri].ext) e->last_ext_ms = now;
+    ask_one(e, ri, heartbeat_only);
+}
+
 static void run_adhoc(cn_engine *e)
 {
     cn_adhoc req;
@@ -1153,7 +1581,7 @@ static void run_adhoc(cn_engine *e)
     int result = CN_ERR_BUS;
     uint32_t id = 0;
     static uint8_t resp[256];
-    if (e->can_open || open_can(e, e->can_bitrate ? e->can_bitrate : 500000)) {
+    if (e->pf.elm || e->can_open || open_can(e, e->can_bitrate ? e->can_bitrate : 500000)) {
         if (req.any_rx) {
             /* the reply address is not known: the first answer to this request from any diagnostic address */
             result = cn_request_any(e, &req.addr, req.req, req.req_len, resp, sizeof(resp), 1000, &id);
@@ -1271,6 +1699,10 @@ static void periodic(cn_engine *e, int64_t now)
         lock(e);
         e->vbat = v;
         e->vbat_ms = now;
+        if (!isnan(v) && !e->has_vbat) { /* a dongle measures it only once it is connected */
+            e->has_vbat = true;
+            recompute_needed(e);
+        }
         if (e->vs == CN_VS_OFF && !isnan(v)) {
             if (isnan(e->vbat_min_off) || v < e->vbat_min_off) e->vbat_min_off = v;
             if (v < e->cfg.wake_voltage - 0.15) e->wake_armed = true;
@@ -1283,7 +1715,7 @@ static void periodic(cn_engine *e, int64_t now)
             e->last_hist_ms = now;
             for (int i = 0; i < p->nsignals; i++) {
                 cn_signal *s = &p->signals[i];
-                int stale = cn_rate_stale_ms[s->rate];
+                int stale = cn_hold_ms(e, s->rate);
                 if (!s->valid || (stale && now - s->t_ms > stale)) {
                     s->hist_n = 0;
                     continue;
@@ -1303,6 +1735,8 @@ static void periodic(cn_engine *e, int64_t now)
         lock(e);
         build_vars(e, now);
         double tt = (now - t->start_mono) / 1000.0;
+        p->slow = cn_adapter(e);
+        p->tick_ms = now;
         cn_monitors_tick(p, e->vars, tt, dt);
         if (e->speed_sig >= 0 && !isnan(e->vars[e->speed_sig])) {
             double sp = e->vars[e->speed_sig];
@@ -1368,7 +1802,7 @@ void cn_vehicle_step(cn_engine *e)
     case CN_VS_DETECT:
         e->last_probe_ms = now;
         if (detect(e)) {
-            cn_log(e, 'i', "Vehicle answered: CAN %d kbit/s, %d-bit identifiers", e->can_bitrate / 1000, e->can_ext ? 29 : 11);
+            if (!e->pf.elm) cn_log(e, 'i', "Vehicle answered: CAN %d kbit/s, %d-bit identifiers", e->can_bitrate / 1000, e->can_ext ? 29 : 11);
             e->detect_fails = 0;
             e->last_response_ms = now_ms(e);
             set_state(e, CN_VS_IDENT);
@@ -1393,7 +1827,7 @@ void cn_vehicle_step(cn_engine *e)
         recompute_needed(e);
         for (int i = 0; i < p->nrequests; i++) p->requests[i].next_ms = 0;
         unlock(e);
-        if (p->can_bitrate && p->can_bitrate != e->can_bitrate) {
+        if (p->can_bitrate && p->can_bitrate != e->can_bitrate && !e->pf.elm) {
             /* the selected profile pins a different bit rate than detection found: detect again */
             set_state(e, CN_VS_DETECT);
             break;
@@ -1439,7 +1873,7 @@ void cn_vehicle_step(cn_engine *e)
         double rpm = NAN;
         if (e->rpm_sig >= 0) {
             cn_signal *s = &p->signals[e->rpm_sig];
-            if (s->valid && now - s->t_ms < 3000) rpm = s->value;
+            if (s->valid && now - s->t_ms < (cn_adapter(e) ? cn_hold_ms(e, CN_RATE_FAST) : 3000)) rpm = s->value;
         }
         if (e->vs == CN_VS_KOEO) {
             if (rpm > 300) {
@@ -1463,6 +1897,7 @@ void cn_vehicle_step(cn_engine *e)
             if (rpm < 50) {
                 if (!t->rpm_zero_since) {
                     t->rpm_zero_since = now;
+                    e->slow.odo_now = true;
                     /* engine just stopped: grab the slow values (odometer, fuel level) while the car still answers */
                     lock(e);
                     for (int i = 0; i < p->nrequests; i++)

@@ -88,6 +88,14 @@ int cn_request_any(cn_engine *e, const cn_addr *a, const uint8_t *req, int req_l
     const cn_platform *pf = &e->pf;
     *from = 0;
     if (req_len < 1 || req_len > 7 || !cn_diag_sid_allowed(req[0])) return CN_ERR_DENIED;
+    if (pf->elm) { /* a dongle lets every reply through and says who sent it */
+        cn_addr any = *a;
+        any.rx = 0;
+        e->bus_tx++;
+        int n = cn_elm_request(pf->elm, &any, req, req_len, resp, resp_cap, timeout_ms, from);
+        if (n > 0 || CN_IS_NRC(n)) e->bus_rx++;
+        return n;
+    }
     if (pf->request || !pf->can_send || !pf->can_recv) return CN_ERR_PROTO; /* an adapter that frames for us */
     cn_can_frame f;
     for (int i = 0; i < 64 && pf->can_recv(pf->ctx, &f, 0) == 1; i++) {}
@@ -568,8 +576,8 @@ static void step_units(cn_engine *e, cn_report *r)
         }
         return;
     }
-    /* adapters that frame for us cannot listen to every address: the standard ones and the profile's */
-    bool raw = !e->pf.request && e->pf.can_send && e->pf.can_recv;
+    /* adapters that frame for us cannot all listen to every address: then the standard ones and the profile's */
+    bool raw = e->pf.elm ? !e->pf.elm->no_filter : !e->pf.request && e->pf.can_send && e->pf.can_recv;
     if (e->can_ext) {
         if (r->cur > 0xFF) {
             units_done(e, r);
@@ -1184,7 +1192,12 @@ static void build(cn_engine *e)
     cn_jw_obj(&w);
     cn_jw_kint(&w, "bitrate", e->can_bitrate);
     cn_jw_kint(&w, "id_bits", e->can_ext ? 29 : 11);
-    cn_jw_kbool(&w, "adapter", e->pf.request != NULL);
+    cn_jw_kbool(&w, "adapter", cn_adapter(e));
+    if (e->pf.elm) {
+        cn_jw_kstr(&w, "dongle", e->pf.elm->id);
+        cn_jw_kstr(&w, "protocol", cn_elm_proto_name(e->pf.elm->proto));
+        cn_jw_knum(&w, "ms_per_request", e->pf.elm->ms, 0);
+    }
     cn_jw_end_obj(&w);
     unlock(e);
     build_obd(e, r, &w);

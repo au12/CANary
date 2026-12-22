@@ -265,10 +265,14 @@ static void trip_begin_locked(cn_engine *e)
         char *path = cn_trip_path(e, t->id, "cnl");
         cn_strlcpy(t->path, path ? path : "", sizeof(t->path));
         free(path);
+        cn_slow_holds(e);
         t->f = fopen(t->path, "w");
         if (t->f) {
             int n = fprintf(t->f, "#CNL 1\n#device %s\n#fw %s\n#vin %s\n#profile %s %s\n#trip %s\n#start %lld\n", e->device_id,
                             CN_FW_VERSION, e->vin[0] ? e->vin : "-", p->id, p->hash, t->id, (long long)t->start_wall);
+            if (cn_adapter(e)) /* read through a dongle: readings count for longer than the usual times */
+                n += fprintf(t->f, "#hold fast=%d medium=%d slow=%d rare=%d\n", cn_hold_ms(e, CN_RATE_FAST), cn_hold_ms(e, CN_RATE_MED),
+                             cn_hold_ms(e, CN_RATE_SLOW), cn_hold_ms(e, CN_RATE_RARE));
             for (int i = 0; i < p->nsignals; i++) {
                 cn_signal *s = &p->signals[i];
                 n += fprintf(t->f, "#sig %d %s %s %s %s\n", i, s->id, s->unit[0] ? s->unit : "-", cn_rate_name(s->rate),

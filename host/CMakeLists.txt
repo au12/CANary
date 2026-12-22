@@ -20,7 +20,7 @@ set_source_files_properties(third_party/cJSON/cJSON.c PROPERTIES COMPILE_OPTIONS
 target_link_libraries(canary_core PUBLIC m)
 
 # Shared pieces of the simulator: a modelled car on a fake CAN bus.
-add_library(canary_sim STATIC sim/simcar.c sim/host_platform.c sim/host_api.c)
+add_library(canary_sim STATIC sim/simcar.c sim/simelm.c sim/host_platform.c sim/host_api.c)
 target_include_directories(canary_sim PUBLIC sim)
 target_compile_options(canary_sim PRIVATE -Wall -Wextra -Wno-unused-parameter)
 target_link_libraries(canary_sim PUBLIC canary_core pthread)

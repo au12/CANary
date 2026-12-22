@@ -4,6 +4,7 @@
 #include "cJSON.h"
 #include "host_platform.h"
 #include "simcar.h"
+#include "simelm.h"
 
 #include <dirent.h>
 #include <math.h>
@@ -1064,6 +1065,303 @@ static void test_adapter_requests(void)
     CHECK(cn_isotp_request(&pf, &kombi, reset, 2, resp, sizeof resp, 300, NULL) == CN_ERR_DENIED);
     CHECK(cn_isotp_request_multi(&pf, &obd, clear, 1, msgs, 2, 300) == CN_ERR_DENIED);
     CHECK(s_dlg_calls == before);
+}
+
+/* ───── OBD dongles (elm.c) and the pace that goes with them ───── */
+
+static cn_elm s_elm;
+
+/* The same rig with a dongle in front of the car instead of a CAN controller. */
+static void rig_dongle(rig *r, simelm **s, const char *name, const simcar_cfg *cfg, const simelm_cfg *ec, int minutes, bool gb)
+{
+    rig_start(r, name, cfg, minutes, gb);
+    cn_engine_destroy(r->e);
+    *s = simelm_create(r->h, ec);
+    cn_serial io = simelm_serial(*s);
+    cn_elm_init(&s_elm, &io);
+    cn_platform pf = r->h->pf;
+    pf.elm = &s_elm;
+    pf.vbat = NULL;
+    r->e = cn_engine_create(&pf, host_profile_loader, PROFILES, "phone-test01", "dongle");
+    r->h->engine = r->e;
+}
+
+/* pf.vbat of an app: what the dongle measures. */
+static float dongle_volts(void *ctx) { (void)ctx; return cn_elm_voltage(&s_elm, 10000); }
+
+static int judged(cn_engine *e, int *found)
+{
+    int n = 0;
+    *found = 0;
+    for (int i = 0; i < e->profile->nmonitors; i++) {
+        cn_monitor *m = &e->profile->monitors[i];
+        if (m->status == CN_SEV_NODATA) continue;
+        n++;
+        if (m->status != CN_SEV_OK) (*found)++;
+    }
+    return n;
+}
+
+static void test_dongle_parse(void)
+{
+    g_test = "dongle: reading its answers";
+    cn_isotp_msg m[4];
+    int lines;
+    uint8_t q01[] = {0x01, 0x00}, q03[] = {0x03}, q09[] = {0x09, 0x02};
+    cn_addr f = {.tx = 0x7DF}, f29 = {.tx = 0x18DB33F1u, .ext = true}, kombi = {.tx = 0x6F1, .rx = 0x660, .ea = true, .ta = 0x60};
+    CHECK(cn_elm_parse("7E8064100BE3FA813\n7E906410018188001", 6, &f, q01, m, 4, &lines) == 2 && lines == 2);
+    CHECK(m[0].id == 0x7E8 && m[0].len == 6 && m[0].data[0] == 0x41 && m[0].data[5] == 0x13 && m[1].id == 0x7E9);
+    CHECK(cn_elm_parse("7E8 06 41 00 BE 3F A8 13 \n", 6, &f, q01, m, 4, NULL) == 1); /* spaces left on */
+    CHECK(cn_elm_parse("18DAF110064100BE3FA813AA", 7, &f29, q01, m, 4, NULL) == 1 && m[0].id == 0x18DAF110u);
+    /* a VIN in three frames, with another unit's reply in between */
+    CHECK(cn_elm_parse("7E81014490201335656\n7E90649000102030400\n7E8213242374158354A\n7E8224D303132333435", 6, &f, q09, m, 4, NULL) == 2);
+    CHECK(m[1].id == 0x7E8 && m[1].len == 20 && !memcmp(m[1].data + 3, "3VV2B7AX5JM012345", 17));
+    /* a frame lost on the way: no half answers */
+    CHECK(cn_elm_parse("7E81014490201335656\n7E8224D303132333435", 6, &f, q09, m, 4, NULL) == 0);
+    /* BMW: the tester's address in front */
+    CHECK(cn_elm_parse("660F1100B62D10D0001\n660F121887E0001887E", 6, &kombi, q01, m, 4, NULL) == 1);
+    CHECK(m[0].len == 11 && m[0].data[0] == 0x62 && m[0].data[3] == 0x00 && m[0].data[5] == 0x88 && m[0].data[6] == 0x7E && m[0].data[10] == 0x7E);
+    /* the older buses: codes and the VIN put together from several messages */
+    CHECK(cn_elm_parse("486B104301710299000012", 3, &f, q03, m, 4, NULL) == 1);
+    CHECK(m[0].id == 0x7E8 && m[0].len == 6 && m[0].data[0] == 0x43 && m[0].data[1] == 2 && m[0].data[2] == 0x01 && m[0].data[5] == 0x99);
+    CHECK(cn_elm_parse("486B1043000000000000AB", 3, &f, q03, m, 4, NULL) == 1 && m[0].len == 2 && m[0].data[1] == 0);
+    CHECK(cn_elm_parse("87F1104902010000003112\n87F11049020244344750AA\n87F1104902033030523512\n87F1104902043542313112\n87F1104902053233343512", 5, &f, q09, m, 4, NULL) == 1);
+    CHECK(m[0].len == 20 && !memcmp(m[0].data + 3, "1D4GP00R55B112345", 17));
+    CHECK(!strcmp(cn_elm_error("SEARCHING...\nUNABLE TO CONNECT"), "UNABLE TO CONNECT") && !strcmp(cn_elm_error("NO DATA"), "NO DATA"));
+    CHECK(!strcmp(cn_elm_error("SEARCHING...UNABLE TO CONNECT"), "UNABLE TO CONNECT") && !strcmp(cn_elm_error("?"), "?"));
+    CHECK(!strcmp(cn_elm_error("BUS INIT: ...ERROR"), "ERROR") && !cn_elm_error("7E8064100BE3FA813") && !cn_elm_error("BUS INIT: OK\n486B104100BE3EB811CC"));
+    CHECK(cn_elm_parse("garbage\n\n7E8\n7E80\nZZZ", 6, &f, q01, m, 4, NULL) == 0);
+}
+
+static void test_dongle_drives(void)
+{
+    g_test = "dongle: drives on every kind of car";
+    simelm *s;
+    rig r;
+    int found;
+    /* a BMW through a good dongle on a slow Bluetooth connection, and through a clone that cannot count frames */
+    for (int how = 0; how < 3; how++) {
+        simcar_cfg bmw = {.bmw = true, .vin = "WBA4B3C50GG123456", .knock_cyl3 = 7.0, .odometer_km = 139500};
+        simelm_cfg ec = {.latency_ms = how == 2 ? 200 : 60, .no_count = how == 1, .fixed_wait_ms = how == 1 ? 60 : 0, .nuls = how == 1, .keep_spaces = how == 1, .id = how == 1 ? "ELM327 v2.1" : "ELM327 v1.4b"};
+        rig_dongle(&r, &s, "d-bmw", &bmw, &ec, 25, true);
+        r.e->pf.vbat = dongle_volts;
+        rig_run(&r, 25 * 60 + 200, true);
+        CHECK(!strcmp(r.e->profile->id, "bmw-435i-f3x") && !strcmp(r.e->vin, "WBA4B3C50GG123456"));
+        CHECK(r.e->ntrips == 1);
+        CHECK_NEAR(sig(r.e, "odometer")->vmax, simcar_odometer(r.car), 1.5);
+        CHECK(sig(r.e, "rpm")->n > 200 && sig(r.e, "boost_actual")->n > 100 && sig(r.e, "coolant_temp")->n > 20);
+        int n = judged(r.e, &found);
+        /* the six cylinders' timing has to be read within half a second: no verdict on a slower one, not a wrong one */
+        bool quick = s_elm.ms < 85;
+        CHECK(n >= (how == 2 ? 8 : how == 1 ? 11 : 13) && (!quick || mon(r.e, "timing_one_cylinder")->status >= CN_SEV_ADVISORY));
+        CHECK(found == (mon(r.e, "timing_one_cylinder")->status == CN_SEV_NODATA ? 0 : 1)); /* nothing that is not there */
+        CHECK(mon(r.e, "charging_low")->status == CN_SEV_OK); /* the voltage is the dongle's own */
+        CHECK(!simelm_sent(s, 0x04) && !simelm_sent(s, 0x2E) && !simelm_sent(s, 0x31) && !simelm_sent(s, 0x10) && !simelm_sent(s, 0x27));
+        CHECK(!r.gb.trip_data.p || strstr(r.gb.trip_data.p, "#hold fast="));
+        rig_stop(&r);
+        simelm_free(s);
+    }
+    /* a Volkswagen: a faulty one through a dongle finds what a WiCAN finds; a healthy one finds nothing */
+    for (int how = 0; how < 4; how++) {
+        simcar_cfg bad = {.boost_leak = 0.22, .chain_stretch = 4.6, .idle_lean = 16, .knock_cyl3 = 5.5, .misfire_rate = 5, .stored_dtcs = "P0299", .pending_dtcs = "P0171", .abs_dtcs = "C10B8", .mil = true};
+        simcar_cfg good = {0};
+        good.no_multi = bad.no_multi = how >= 2; /* one identifier at a time */
+        simelm_cfg ec = {.latency_ms = how >= 2 ? 120 : 60, .stn = how == 0};
+        rig_dongle(&r, &s, "d-vw", how % 2 ? &good : &bad, &ec, 25, true);
+        r.e->pf.vbat = dongle_volts;
+        rig_run(&r, 25 * 60 + 200, true);
+        CHECK(!strcmp(r.e->profile->id, "vw-tiguan-mk2") && r.e->ntrips == 1);
+        int n = judged(r.e, &found);
+        CHECK(n >= (how >= 2 ? 24 : 27));
+        CHECK(how % 2 ? found == 0 : found >= 5);
+        if (how % 2 == 0) CHECK(r.e->mil && r.e->ndtcs >= 3);
+        CHECK((r.e->slow.no_batch >> 15 & 1) == (how >= 2) && (r.e->slow.batches > 500) == (how < 2));
+        CHECK(sig(r.e, "odometer")->n > 0);
+        rig_stop(&r);
+        simelm_free(s);
+    }
+    /* healthy cars through dongles of every pace: never a finding, because readings that are compared count only
+     * when they were taken close together and under the conditions of the check */
+    for (int how = 0; how < 8; how++) {
+        static const int lat[4] = {20, 100, 150, 300};
+        simcar_cfg cfg = {.bmw = how >= 4, .vin = how >= 4 ? "WBA4B3C50GG123456" : NULL, .no_multi = how % 2};
+        simelm_cfg ec = {.latency_ms = lat[how % 4]};
+        rig_dongle(&r, &s, "d-ok", &cfg, &ec, 30, false);
+        r.e->pf.vbat = dongle_volts;
+        rig_run(&r, 30 * 60 + 200, false);
+        CHECK(judged(r.e, &found) >= 7 && found == 0);
+        rig_stop(&r);
+        simelm_free(s);
+    }
+    /* standard OBD-II on 29-bit addresses, through a clone without half of the commands */
+    {
+        simcar_cfg cfg = {.ext_ids = true, .no_uds = true, .vin = "1HGCM82633A004352"};
+        simelm_cfg ec = {.latency_ms = 60, .no_cea = true, .no_fc = true, .no_volt = true, .id = "ELM327 v1.5"};
+        rig_dongle(&r, &s, "d-29", &cfg, &ec, 20, false);
+        rig_run(&r, 20 * 60 + 400, false);
+        CHECK(!strcmp(r.e->profile->id, "generic-obd2") && r.e->can_ext && r.e->ntrips == 1 && !strcmp(r.e->vin, "1HGCM82633A004352"));
+        CHECK(sig(r.e, "rpm")->n > 200 && s_elm.proto == 7);
+        rig_stop(&r);
+        simelm_free(s);
+    }
+    /* the older buses */
+    for (int bus = CN_ELM_J1850_PWM; bus <= CN_ELM_KWP_FAST; bus++) {
+        simcar_cfg cfg = {.no_uds = true, .vin = "1D4GP00R55B112345", .stored_dtcs = "P0420 P0171 P0299 P0300", .mil = true};
+        simelm_cfg ec = {.latency_ms = 60, .legacy = bus, .think_ms = 60};
+        rig_dongle(&r, &s, "d-old", &cfg, &ec, 15, false);
+        r.e->pf.vbat = dongle_volts;
+        rig_run(&r, 15 * 60 + 200, false);
+        CHECK(s_elm.proto == bus && r.e->ntrips == 1 && !strcmp(r.e->vin, "1D4GP00R55B112345"));
+        CHECK(sig(r.e, "rpm")->n > 100 && sig(r.e, "coolant_temp")->n > 10 && r.e->mil);
+        int stored = 0;
+        for (int i = 0; i < r.e->ndtcs; i++) stored += r.e->dtcs[i].kind == CN_DTC_STORED;
+        CHECK(stored == 4);
+        rig_stop(&r);
+        simelm_free(s);
+    }
+}
+
+/* The connection drops in the middle of a drive and comes back; a parked car is left alone. */
+static void test_dongle_manners(void)
+{
+    g_test = "dongle: drops, and a parked car";
+    simelm *s;
+    rig r;
+    simcar_cfg cfg = {0};
+    simelm_cfg ec = {.latency_ms = 60};
+    rig_dongle(&r, &s, "d-drop", &cfg, &ec, 20, false);
+    r.e->pf.vbat = dongle_volts;
+    rig_run(&r, 6 * 60, false);
+    CHECK(r.e->trip.active);
+    simelm_unplug(s, true);
+    CHECK(cn_elm_cmd(&s_elm, "ATI", 500) == CN_ERR_BUS);
+    simelm_unplug(s, false);
+    cn_elm_connected(&s_elm);
+    uint32_t n0 = sig(r.e, "rpm")->n;
+    rig_run(&r, 7 * 60, false);
+    CHECK(r.e->trip.active && sig(r.e, "rpm")->n > n0 + 5); /* the same drive goes on */
+    rig_run(&r, 20 * 60 + 400, false);
+    CHECK(r.e->ntrips == 1 && r.e->vs == CN_VS_OFF);
+    unsigned frames = simcar_frames_seen(r.car);
+    rig_run(&r, 60 * 60, false);
+    CHECK(simcar_frames_seen(r.car) - frames <= 12); /* nothing is said to a sleeping car */
+    rig_stop(&r);
+    simelm_free(s);
+    /* something that is no OBD dongle at all */
+    simelm_cfg dead = {.latency_ms = 10, .id = ""};
+    rig_dongle(&r, &s, "d-none", &cfg, &dead, 5, false);
+    simelm_unplug(s, true);
+    rig_run(&r, 60, false);
+    CHECK(r.e->vs == CN_VS_OFF);
+    rig_stop(&r);
+    simelm_free(s);
+}
+
+static char *test_dongle(simelm_cfg ec, simcar_cfg *cfg, bool car, bool drive, simelm **keep, host_platform **hk)
+{
+    static const simcar_seg on[] = {{2, -1, 0, false}, {600, 0, 0, true}}, off[] = {{600, -1, 0, false}};
+    simcar *c = simcar_create(cfg);
+    simcar_script(c, drive ? on : off, drive ? 2 : 1, false);
+    host_platform *h = host_platform_create(c, "/tmp", true);
+    h->vt_ms = 5000;
+    h->pf.vbat(h);
+    simelm *s = simelm_create(h, &ec);
+    cn_serial io = simelm_serial(s);
+    cn_dongle_test *t = cn_dongle_test_new(&io, "{\"kind\":\"ble\",\"name\":\"OBDII\"}", "Glovebox test", car);
+    int last = -1, pc = 0, steps = 0;
+    char doing[96];
+    while (cn_dongle_test_step(t) && steps++ < 400) {
+        cn_dongle_test_status(t, doing, sizeof(doing), &pc);
+        CHECK(pc >= last && pc <= 100 && doing[0]);
+        last = pc;
+    }
+    cn_dongle_test_status(t, doing, sizeof(doing), &pc);
+    CHECK(pc == 100 && steps < 400);
+    char *r = cn_dongle_test_report(t);
+    cn_dongle_test_free(t);
+    *keep = s;
+    *hk = h;
+    return r;
+}
+
+static void test_dongle_reports(void)
+{
+    g_test = "dongle: recognising and testing one";
+    char *known = cn_read_file(REPO_ROOT "/dongles/known.json", NULL);
+    char label[64];
+    CHECK(known != NULL);
+    CHECK(cn_dongle_likely(known, "VEEPEAK", NULL, label, sizeof label) == 3 && !strcmp(label, "Veepeak OBDCheck BLE"));
+    CHECK(cn_dongle_likely(known, "obdlink cx 1234", NULL, label, sizeof label) == 3 && cn_dongle_likely(known, "OBDII", NULL, label, sizeof label) == 2 && !strcmp(label, "OBDII"));
+    CHECK(cn_dongle_likely(known, "", "0000fff0-0000-1000-8000-00805f9b34fb", label, sizeof label) == 1);
+    CHECK(cn_dongle_likely(known, "Adam's Watch", "180D,180F", label, sizeof label) == 0 && cn_dongle_likely(known, NULL, NULL, label, sizeof label) == 0);
+    char *p = cn_dongle_pick(known, "VEEPEAK", "[{\"uuid\":\"1800\",\"chars\":[{\"uuid\":\"2A00\",\"props\":[\"write\",\"notify\"]}]},"
+                             "{\"uuid\":\"0000FFF0-0000-1000-8000-00805F9B34FB\",\"chars\":[{\"uuid\":\"FFF1\",\"props\":[\"notify\",\"write\"]},{\"uuid\":\"FFF2\",\"props\":[\"writeNoResponse\"]}]}]");
+    CHECK(p && strstr(p, "known to work") && strstr(p, "FFF1\",\"write\":\"FFF2\",\"response\":false") && !strstr(p, "2A00"));
+    CHECK(p && strstr(p, "FFF2") < strstr(p, "\"write\":\"FFF1\""));
+    free(p);
+    p = cn_dongle_pick(known, "Something", "[{\"uuid\":\"ABCD\",\"chars\":[{\"uuid\":\"0001\",\"props\":[\"indicate\"]},{\"uuid\":\"0002\",\"props\":[\"write\"]}]},{\"uuid\":\"FFE0\",\"chars\":[{\"uuid\":\"FFE1\",\"props\":[\"notify\",\"writeNoResponse\"]}]}]");
+    CHECK(p && strstr(p, "FFE1") && strstr(p, "ABCD") > strstr(p, "FFE1"));
+    free(p);
+    p = cn_dongle_pick(NULL, NULL, "nonsense");
+    CHECK(p && !strcmp(p, "[]"));
+    free(p);
+    free(known);
+
+    simelm *s;
+    host_platform *h;
+    simcar_cfg vw = {.stored_dtcs = "P0299"};
+    for (int how = 0; how < 6; how++) {
+        simcar_cfg bmw = {.bmw = true, .vin = "WBA4B3C50GG123456"}, old = {.no_uds = true, .vin = "1D4GP00R55B112345"}, ext = {.ext_ids = true, .vin = "1HGCM82633A004352"};
+        simelm_cfg good = {.latency_ms = 50}, poor = {.latency_ms = 80, .no_cea = true, .no_fc = true, .no_count = true, .no_volt = true, .keep_spaces = true, .id = "ELM327 v2.1"},
+                   legacy = {.latency_ms = 50, .legacy = CN_ELM_J1850_VPW};
+        simelm_cfg ec = how == 1 ? poor : how == 3 ? legacy : good;
+        char *r = test_dongle(ec, how == 2 ? &bmw : how == 3 ? &old : how == 5 ? &ext : &vw, how != 4, true, &s, &h);
+        cJSON *d = cJSON_Parse(r);
+        CHECK(d != NULL);
+        const cJSON *car = cJSON_GetObjectItem(d, "car"), *dg = cJSON_GetObjectItem(d, "dongle");
+        CHECK(!strcmp(cJSON_GetObjectItem(d, "verdict")->valuestring, how == 1 ? "good" : "full"));
+        CHECK(!strcmp(cJSON_GetObjectItem(dg, "id")->valuestring, how == 1 ? "ELM327 v2.1" : "ELM327 v1.5"));
+        CHECK(cJSON_IsNull(car) == (how == 4));
+        if (how != 4) {
+            CHECK(cJSON_GetObjectItem(car, "protocol")->valueint == (how == 3 ? CN_ELM_J1850_VPW : how == 5 ? 7 : 6));
+            CHECK(cJSON_IsTrue(cJSON_GetObjectItem(car, "counts_replies")) == (how != 1));
+            CHECK(cJSON_IsTrue(cJSON_GetObjectItem(car, "bmw_addressing")) == (how == 2));
+            CHECK(cJSON_IsTrue(cJSON_GetObjectItem(car, "long_answers")));
+            const char *vin = cJSON_GetObjectItem(car, "vin")->valuestring;
+            CHECK(strlen(vin) == 17 && !strcmp(vin + 11, "******") && vin[0] != '*');
+        }
+        CHECK(cJSON_GetArraySize(cJSON_GetObjectItem(d, "talk")) > 50);
+        /* the VIN's end is in there neither as text nor as the digits it came in, with or without spaces */
+        static const char *const ends[] = {"012345", "3132333435", "31 32 33 34 35", "123456", "3233343536", "32 33 34 35 36", "004352", "3034333532", "112345"};
+        for (size_t i = 0; i < sizeof(ends) / sizeof(ends[0]); i++) CHECK(!strstr(r, ends[i]));
+        CHECK(!simelm_sent(s, 0x04) && !simelm_sent(s, 0x2E) && !simelm_sent(s, 0x10) && !simelm_sent(s, 0x3E));
+        cJSON_Delete(d);
+        free(r);
+        simcar *c = h->car;
+        simelm_free(s);
+        host_platform_free(h);
+        simcar_free(c);
+    }
+    /* no ignition: it says so */
+    simelm_cfg good = {.latency_ms = 20};
+    char *r = test_dongle(good, &vw, true, false, &s, &h);
+    CHECK(strstr(r, "was the ignition on?") && strstr(r, "\"car\":null"));
+    free(r);
+    simcar *c = h->car;
+    /* and a connection that goes away in the middle ends the test with a report */
+    cn_serial io = simelm_serial(s);
+    cn_dongle_test *t = cn_dongle_test_new(&io, NULL, NULL, true);
+    for (int i = 0; i < 20; i++) cn_dongle_test_step(t);
+    simelm_unplug(s, true);
+    int more = 0;
+    while (cn_dongle_test_step(t)) more++;
+    r = cn_dongle_test_report(t);
+    CHECK(more <= 1 && strstr(r, "\"verdict\":\"lost\"") && strstr(r, "\"connection\":null"));
+    free(r);
+    cn_dongle_test_free(t);
+    simelm_free(s);
+    host_platform_free(h);
+    simcar_free(c);
 }
 
 /* ───── the phone link ───── */
@@ -2451,7 +2749,7 @@ static void test_updates(void)
 int main(void)
 {
     static void (*const tests[])(void) = {test_util, test_bits_and_dtcs, test_expr, test_profiles, test_monitor_math,
-                                          test_healthy_drive, test_profile_never_blocks, test_faulty_drive, test_generic_car, test_bmw, test_extras, test_adapter_requests, test_link, test_collecting, test_trace, test_clock_and_errors,
+                                          test_healthy_drive, test_profile_never_blocks, test_faulty_drive, test_generic_car, test_bmw, test_extras, test_adapter_requests, test_dongle_parse, test_dongle_drives, test_dongle_manners, test_dongle_reports, test_link, test_collecting, test_trace, test_clock_and_errors,
                                           test_real_car_lessons, test_ea888_more, test_power_loss, test_vehicle_report,
                                           test_parts_and_support, test_updates};
     FILE *quiet = freopen("/dev/null", "w", stderr); /* engine log chatter */
