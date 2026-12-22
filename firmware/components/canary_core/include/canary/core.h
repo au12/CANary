@@ -558,6 +558,7 @@ typedef struct {
     int64_t last_activity_ms; /* last request finished: lets a watchdog tell a long upload from a hung one */
     int failures;             /* syncs failed in a row, for backing off */
     bool server_packs;        /* the server takes packed drives ("packed_uploads" in its check-in reply) */
+    bool profile_skipped; /* too big for the phone app that is there; said once */
     bool pack_refused;        /* a packed drive did not unpack there: send them as they are until restart */
 } cn_sync;
 
@@ -933,6 +934,7 @@ long cn_pack_made(const cn_packer *k);
 void cn_outbox_step(cn_engine *e);
 /* Drives still here that nobody has: not delivered, and not held by a phone. */
 int cn_outbox_waiting(cn_engine *e);
+int cn_outbox_undelivered(cn_engine *e); /* drives Glovebox does not have yet, held by a phone or not */
 /* Whether the drive's packed copy is there, with its figures filled in. Reads the note beside it the first time. */
 bool cn_outbox_packed(cn_engine *e, const char *trip_id, cn_trip_info *out);
 /* Someone who can use packed drives exists: pack ahead from now on (remembered across restarts). */

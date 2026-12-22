@@ -54,9 +54,20 @@ static bool here(const cn_trip_info *ti) { return !ti->uploaded_at && !ti->raw_d
 int cn_outbox_waiting(cn_engine *e)
 {
     int n = 0;
+    if (!e->cfg.gb_upload_logs) return 0;
     lock(e);
     for (int i = 0; i < e->ntrips; i++)
         if (here(&e->trips[i]) && !held(e, &e->trips[i])) n++;
+    unlock(e);
+    return n;
+}
+
+/* Drives Glovebox does not have yet, whoever holds them: the "waiting" a check-in reports. */
+int cn_outbox_undelivered(cn_engine *e)
+{
+    int n = 0;
+    lock(e);
+    for (int i = 0; i < e->ntrips; i++) n += here(&e->trips[i]);
     unlock(e);
     return n;
 }
@@ -369,10 +380,13 @@ static void list_json(cn_engine *e, cn_jw *wp)
     cn_jw_kbool(&w, "wifi", e->net.connected && !e->net.via_phone);
     cn_jw_kstr(&w, "profile", e->profile ? e->profile->hash : "");
     cn_jw_kbool(&w, "debug", e->cfg.debug);
+    /* "Upload recorded drives" switched off: the check-in and the odometer still go, the drives stay here */
+    bool share = e->cfg.gb_upload_logs;
+    cn_jw_kbool(&w, "share", share);
     cn_jw_key(&w, "drives");
     cn_jw_arr(&w);
     int listed = 0, more = 0;
-    if (e->trip.active && e->trip.f && o->live && !strcmp(o->live_id, e->trip.id) && cn_pack_made(o->live) > 0) {
+    if (share && e->trip.active && e->trip.f && o->live && !strcmp(o->live_id, e->trip.id) && cn_pack_made(o->live) > 0) {
         /* the one being recorded: what there is of it so far */
         cn_trip_info ti;
         memset(&ti, 0, sizeof(ti));
@@ -395,7 +409,7 @@ static void list_json(cn_engine *e, cn_jw *wp)
         listed++;
     }
     for (int i = 0; i < e->ntrips; i++) {
-        if (!here(&e->trips[i])) continue;
+        if (!share || !here(&e->trips[i])) continue;
         if (listed >= LIST_MAX) {
             more++;
             continue;

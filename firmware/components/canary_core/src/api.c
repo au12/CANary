@@ -1536,7 +1536,7 @@ static void part_apply(cn_engine *e, const part_t *pt, cn_api_resp *r)
  * the car's bus polled with the engine off, or the device awake. */
 static bool background(const char *path)
 {
-    static const char *const paths[] = {"/api/outbox", "/api/outbox/file", "/api/outbox/ack", "/api/checkin", "/api/trace", "/api/time", "/api/link"};
+    static const char *const paths[] = {"/api/outbox", "/api/outbox/file", "/api/outbox/ack", "/api/checkin", "/api/trace", "/api/time", "/api/link", "/api/profile"};
     for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++)
         if (!strcmp(path, paths[i])) return true;
     return false;

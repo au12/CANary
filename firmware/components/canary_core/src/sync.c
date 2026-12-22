@@ -154,6 +154,7 @@ static bool odometer_lubelogger(cn_engine *e, double odo_km)
 
 char *cn_sync_checkin_json(cn_engine *e)
 {
+    int waiting = cn_outbox_undelivered(e);
     cn_buf b;
     cn_buf_init(&b);
     cn_jw w;
@@ -180,7 +181,7 @@ char *cn_sync_checkin_json(cn_engine *e)
     cn_jw_kstr(&w, "state", cn_vs_name(e->vs));
     cn_jw_kint(&w, "time", e->pf.wall_s(e->pf.ctx));
     cn_jw_kint(&w, "tz_offset_min", e->cfg.tz_offset_min);
-    cn_jw_kint(&w, "pending_trips", e->sync.pending_trips);
+    cn_jw_kint(&w, "pending_trips", waiting);
     uint64_t total = 0, freeb = 0;
     if (e->pf.storage_info && e->pf.storage_info(e->pf.ctx, &total, &freeb) == 0) {
         cn_jw_key(&w, "storage");
@@ -270,6 +271,13 @@ static bool upload_profile(cn_engine *e)
     cn_strlcpy(hash, e->profile->hash, sizeof(hash));
     unlock(e);
     if (!json) return false;
+    if (e->net.via_phone && strlen(json) > 60 * 1024) {
+        /* an app from before 0.12 throws a message this size away and says nothing. A newer one fetches the profile itself. */
+        if (!e->sync.profile_skipped) cn_log(e, 'i', "The vehicle profile is too big for this phone app; it goes over Wi-Fi, or with a newer app");
+        e->sync.profile_skipped = true;
+        free(json);
+        return true;
+    }
     char path[96];
     snprintf(path, sizeof(path), "/api/canary/profile?hash=%s", hash);
     cn_http_resp r;
@@ -512,11 +520,15 @@ void cn_sync_step(cn_engine *e)
     } else {
         bool have_profile = true;
         ok = checkin(e, &have_profile);
-        if (ok && !have_profile) ok = upload_profile(e);
+        /* The drives never wait for the profile: Glovebox keeps them and works them out once it comes. Until 0.8
+         * a profile that could not be sent stopped every drive behind it, and one bigger than a phone's messages
+         * (the Tiguan's is 146 KB) never could be: CANary checked in for weeks and no drive ever arrived. */
+        bool profile_ok = !ok || have_profile || upload_profile(e);
         if (ok && e->cfg.gb_upload_logs) {
             cn_trip_info ti;
             for (int guard = 0; guard < CN_TRIP_CACHE && ok && next_drive(e, &ti); guard++) ok = upload_trip(e, &ti);
         }
+        ok = ok && profile_ok;
     }
     lock(e);
     e->sync.failures = ok ? 0 : e->sync.failures + 1;

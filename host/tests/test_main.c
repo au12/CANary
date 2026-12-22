@@ -394,6 +394,7 @@ typedef struct {
     int requests;
     bool packs;       /* says it takes packed drives */
     bool got_packed;  /* a chunk came with enc=cnz */
+    int profile_fails; /* 1: the profile is turned down, 2: whoever carries it throws it away and says nothing */
     long raw_size;    /* from the packed upload's query */
 } fake_gb;
 
@@ -440,6 +441,11 @@ static int fake_http(void *ctx, const cn_http_req *req, cn_http_resp *r)
         reply(r, 200, body);
     } else if (!strncmp(path, "/api/canary/profile", 19)) {
         g->profile_puts++;
+        if (g->profile_fails == 2) return -1;
+        if (g->profile_fails) {
+            reply(r, 500, "{\"ok\":false}");
+            return 0;
+        }
         g->have_profile = strstr(req->body, "\"monitors\"") != NULL;
         reply(r, 200, "{\"ok\":true}");
     } else if (!strncmp(path, "/api/canary/trips/", 18)) {
@@ -491,6 +497,8 @@ static int fake_http(void *ctx, const cn_http_req *req, cn_http_resp *r)
 }
 
 /* ───────────── end-to-end drives ───────────── */
+
+static bool logged(cn_engine *e, const char *text);
 
 typedef struct {
     simcar *car;
@@ -707,6 +715,33 @@ static void test_healthy_drive(void)
     r.e->pf.storage_kind = NULL;
     free(path);
     rig_stop(&r);
+}
+
+/* Up to 0.7 a vehicle profile that could not be sent held back every drive behind it, and one bigger than a
+ * phone's messages never could be sent through the phone: CANary checked in and no drive ever arrived. */
+static void test_profile_never_blocks(void)
+{
+    g_test = "a profile never holds up the drives";
+    for (int how = 1; how <= 3; how++) {
+        rig r;
+        rig_start(&r, "noprofile", NULL, 12, true);
+        if (!r.e) return;
+        r.gb.profile_fails = how == 1 ? 1 : 2;
+        rig_run(&r, 12 * 60 + 60, false);
+        CHECK(r.e->ntrips == 1 && r.e->sync.pending_trips == 1 && strlen(r.e->profile->resolved_json) > 65 * 1024);
+        for (int i = 0; i < 400 && !r.e->trips[0].uploaded_at; i++) {
+            cn_net_status st = {.connected = true, .via_phone = how == 3};
+            cn_strlcpy(st.ssid, how == 3 ? "phone" : "home", sizeof(st.ssid));
+            cn_net_update(r.e, &st);
+            cn_sync_step(r.e);
+            r.h->vt_ms += 1000;
+        }
+        CHECK(r.gb.checkins >= 1 && !r.gb.have_profile);
+        CHECK(r.e->trips[0].uploaded_at > 0 && r.gb.trip_data.len == r.e->trips[0].bytes && r.gb.crc_ok);
+        if (how < 3) CHECK(r.gb.profile_puts >= 1 && strstr(r.e->sync.last_error, "profile")); /* said, and tried again */
+        else CHECK(r.gb.profile_puts == 0 && !r.e->sync.last_error[0] && logged(r.e, "too big for this phone app")); /* not sent for nothing */
+        rig_stop(&r);
+    }
 }
 
 static void test_faulty_drive(void)
@@ -1249,7 +1284,6 @@ static void test_link(void)
 /* ───────────── a phone collects the drives (outbox.c, protocol 2) ───────────── */
 
 static int g_qid;
-static bool logged(cn_engine *e, const char *text);
 
 /* One numbered request from the fake phone; its reply's status, with the body in *body. */
 static int ask(cn_link *l, fake_phone *ph, const char *method, const char *path, const char *query, const char *payload, const char **body, size_t *len)
@@ -2362,7 +2396,7 @@ static void test_updates(void)
 int main(void)
 {
     static void (*const tests[])(void) = {test_util, test_bits_and_dtcs, test_expr, test_profiles, test_monitor_math,
-                                          test_healthy_drive, test_faulty_drive, test_generic_car, test_bmw, test_extras, test_adapter_requests, test_link, test_collecting, test_trace, test_clock_and_errors,
+                                          test_healthy_drive, test_profile_never_blocks, test_faulty_drive, test_generic_car, test_bmw, test_extras, test_adapter_requests, test_link, test_collecting, test_trace, test_clock_and_errors,
                                           test_real_car_lessons, test_ea888_more, test_power_loss, test_vehicle_report,
                                           test_parts_and_support, test_updates};
     FILE *quiet = freopen("/dev/null", "w", stderr); /* engine log chatter */
