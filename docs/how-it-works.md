@@ -174,15 +174,22 @@ part never go into it.
 ## Staying up
 
 CANary is meant to run for years without attention, so it watches itself. Each task notes when it
-last went round its loop; if the vehicle task stops for three minutes, or the network task for
-ten (not counting an upload that is still moving), the device writes the reason to its log,
-finishes the drive being recorded and restarts. The loop doing that watching is itself under the
-chip's hardware watchdog. It also restarts if internal memory runs low: at once when nearly gone,
-otherwise once the car is parked. An SD card that stops answering (pulled out, or failing) is let
-go and mounted again when it is back. Five crashes within a minute and a half of starting put it
-in recovery mode, which only offers Wi-Fi and the firmware update page; after 15 minutes without
-an update it tries a normal start again, so a weak battery that browns out while cranking cannot
-leave it stuck there. Settings and state are written to flash only when they change.
+last went round its loop; if the vehicle task stops for three minutes, or the network task for ten
+(not counting an upload that is still moving), the device writes the reason to its log, finishes the
+drive being recorded and restarts. The loop doing that watching is itself under the chip's hardware
+watchdog, which restarts the chip when it stops for a minute. It also restarts if internal memory
+runs low: at once when nearly gone, otherwise once the car is parked. An SD card that stops
+answering (pulled out, or failing) is let go and mounted again when it is back. Five crashes within
+a minute and a half of starting put it in recovery mode, which only offers Wi-Fi and the firmware
+update page; after 15 minutes without an update it tries a normal start again, so a weak battery
+that browns out while cranking cannot leave it stuck there. Settings and state are written to flash
+only when they change.
+
+When it does crash, or restarts because a task stopped, it says so afterwards: what went wrong, in which
+task and where in the code, with the newest lines of debug mode's record if that was on. The chip keeps
+this in a corner of memory that a restart leaves alone; the next start puts it on storage and a line in
+the activity list. The last two are part of the support bundle and of the Glovebox app's report, whether
+debug mode was on or not.
 
 ## Sleep
 

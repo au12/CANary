@@ -4,7 +4,7 @@ file(GLOB WEB_FILES "${REPO}/firmware/web/*")
 file(GLOB PROFILE_FILES "${REPO}/profiles/*.json")
 
 idf_component_register(
-    SRCS "app_main.c" "ble.c" "hal.c" "sdcard.c" "plat.c" "net.c" "web.c" "update.c" "profiles.c"
+    SRCS "app_main.c" "ble.c" "crash.c" "hal.c" "sdcard.c" "plat.c" "net.c" "web.c" "update.c" "profiles.c"
          "${GEN}/web_assets.c" "${GEN}/profiles_data.c"
     INCLUDE_DIRS "."
     REQUIRES canary_core
@@ -21,3 +21,6 @@ add_custom_command(
     COMMENT "Packing web UI and vehicle profiles"
     VERBATIM)
 set_source_files_properties("${GEN}/web_assets.c" "${GEN}/profiles_data.c" PROPERTIES GENERATED TRUE)
+
+# A crash is noted before ESP-IDF's own handler prints it and restarts (crash.c).
+target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")

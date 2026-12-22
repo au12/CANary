@@ -1,0 +1,5 @@
+# The emulator's hardware watchdog never fires; ESP-IDF can run the task watchdog from a timer, an option without a prompt.
+config CRASH_RIG
+    bool
+    default y
+    select ESP_TASK_WDT_USE_ESP_TIMER

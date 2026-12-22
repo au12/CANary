@@ -2313,6 +2313,21 @@ static void test_parts_and_support(void)
     d = bundle ? cJSON_Parse(bundle) : NULL;
     CHECK(d && cJSON_IsObject(cJSON_GetObjectItem(d, "debug")) && cJSON_IsArray(cJSON_GetObjectItem(d, "log")));
     CHECK(bundle && !strstr(bundle, "Maple Street") && !strstr(bundle, "3VV2B7AX5JM012345"));
+    CHECK(d && !cJSON_GetObjectItem(d, "crash")); /* nothing said about crashes when there were none */
+    cJSON_Delete(d);
+    free(bundle);
+    /* a crash: the log says it, the bundle has the last two, newest first, and nothing personal */
+    cn_crash_keep(r.e, "CANary 0.8.0 crashed after 12 s: LoadProhibited (task \"vehicle\", core 0)\nbuild 8ce548285\nstack 0x42007788 0x42007774\n");
+    cn_crash_keep(r.e, "CANary 0.8.0 restarted itself after 99 s: the network task stopped responding\nbuild 8ce548285\nbefore it:\n+1 log i Wi-Fi connected to Maple Street (10.0.10.50)\n+2 car VIN 3VV2B7AX5JM012345");
+    CHECK(logged(r.e, "crashed after 12 s: LoadProhibited") && logged(r.e, "restarted itself after 99 s"));
+    bundle = api_get(r.e, "/api/support/bundle", NULL, &status, NULL);
+    d = bundle ? cJSON_Parse(bundle) : NULL;
+    const cJSON *crash = cJSON_GetObjectItem(d, "crash");
+    CHECK(cJSON_GetArraySize(crash) == 8 && strstr(cJSON_GetArrayItem(crash, 0)->valuestring, "restarted itself") &&
+          strstr(cJSON_GetArrayItem(crash, 5)->valuestring, "LoadProhibited") && !strcmp(cJSON_GetArrayItem(crash, 7)->valuestring, "stack 0x42007788 0x42007774"));
+    CHECK(bundle && !strstr(bundle, "Maple Street") && !strstr(bundle, "10.0.10.50") && !strstr(bundle, "012345"));
+    cn_crash_keep(r.e, NULL);
+    cn_crash_keep(r.e, "");
     cJSON_Delete(d);
     free(bundle);
     /* a drive's recording names only the model */

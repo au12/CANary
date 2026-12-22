@@ -2,6 +2,7 @@
  * update and a captive portal for first-time setup.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "app.h"
+#include "crash.h"
 
 #include "esp_app_desc.h"
 #include "esp_http_server.h"
@@ -186,6 +187,10 @@ static void system_json(cn_buf *out)
     cn_jw_kstr(&w, "sd_card", sd_card_name());
     cn_jw_kbool(&w, "sd_mounted", sd_mounted());
     cn_jw_kint(&w, "uptime_s", esp_timer_get_time() / 1000000);
+    /* in recovery mode, after several crashes in a row, this is the only place that says why */
+    char *crash = crash_text();
+    if (crash) cn_jw_kstr(&w, "crash", crash);
+    free(crash);
     cn_jw_end_obj(&w);
 }
 

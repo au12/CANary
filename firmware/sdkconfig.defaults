@@ -19,7 +19,17 @@ CONFIG_SPIRAM_IGNORE_NOTFOUND=y
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_160=y
 CONFIG_FREERTOS_HZ=1000
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
-CONFIG_ESP_TASK_WDT_TIMEOUT_S=15
+
+# The hardware watchdog: a housekeeping task that stops for a minute restarts the chip. Only that task is on it (it
+# watches the others itself); ESP-IDF's own check of the idle tasks would restart a device that is merely busy.
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=60
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=n
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=n
+
+# The same source gives the same firmware wherever it is built, so the addresses in a crash report can be looked up
+# later by building that version again (tools/crash_lines.py).
+CONFIG_APP_REPRODUCIBLE_BUILD=y
 
 # console on UART0 (the USB-serial bridge) and on native USB
 CONFIG_ESP_CONSOLE_UART_DEFAULT=y

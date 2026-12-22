@@ -33,12 +33,12 @@ Values are in the profile's units (metric), whatever the page is set to show.
 | `GET /api/support/snapshot` | Everything at this moment: status, findings, codes, every reading the car reports with its lowest, highest and average since the engine started, self-tests |
 | `GET /api/support/log` | The device log as a file (`device.log.1` then `device.log`), cleaned as `/api/devicelog` |
 | `GET /api/support/trace` | Debug mode's detailed record as a file, from storage and memory, cleaned the same way |
-| `GET /api/support/bundle` | Debug info, the snapshot, the newest 3,000 lines of the log and the newest of debug mode's record in one file: what to attach to a problem report |
+| `GET /api/support/bundle` | Debug info, the snapshot, the newest 3,000 lines of the log and the newest of debug mode's record in one file, and the last two crashes if there were any (`crash`): what to attach to a problem report |
 | `GET /api/units` | The control units CANary knows on this car: from the profile and from the last vehicle report. `id`, `name`, `address`, `reply`, `from`. |
 | `GET /api/report` | How "Test this car for a profile" is going, or the last report: `running`, `done`, `can_start`, `why_not`, `progress`, `left_s`, `doing`, counts and the units found |
 | `GET /api/report/file` | The last vehicle report. Its format is in [vehicle-report.md](vehicle-report.md). |
 | `GET /api/update` | The firmware version, the newest release on GitHub when last checked, and how an update is going (`state`: `idle`, `checking`, `downloading`, `receiving`, `restarting` or `failed`) |
-| `GET /api/system` | Firmware, board, memory, SD card |
+| `GET /api/system` | Firmware, board, memory, SD card. In recovery mode also `crash`: what kept it from starting |
 | `GET /api/wifi/scan` | Networks in range |
 
 Everything a person might send someone (the support files, drive recordings, the vehicle report)

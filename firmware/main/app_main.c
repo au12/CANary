@@ -1,6 +1,7 @@
 /* CANary firmware entry point: bring the board up, start the engine and the
  * tasks around it, and decide when to sleep. SPDX-License-Identifier: GPL-3.0-or-later */
 #include "app.h"
+#include "crash.h"
 
 #include "driver/gpio.h"
 #include "esp_log.h"
@@ -93,11 +94,14 @@ static void set_status_led(void)
         bsp_led(0, 0, 4); /* parked, waiting to sleep */
 }
 
-/* Restart in an orderly way: finish the drive being recorded, unmount the card. */
-static void restart_cleanly(const char *why)
+/* Restart in an orderly way: note why (and where the task stands that made it necessary), finish the drive being
+ * recorded, unmount the card. */
+static void restart_cleanly(const char *why, TaskHandle_t stopped)
 {
     if (g_engine) {
-        cn_log(g_engine, 'e', "Restarting: %s", why);
+        char *text = crash_stopped_text(why, stopped);
+        cn_crash_keep(g_engine, text);
+        free(text);
         if (g_engine->trip.active) cn_trip_end(g_engine, "restart");
         cn_trace_save(g_engine, true);
     }
@@ -170,12 +174,15 @@ static void housekeeping_task(void *arg)
 {
     int sleepy = 0, held = 0, low_heap = 0;
     bool was_pressed = false;
-    /* The hardware watchdog restarts the chip if this loop ever stops; this loop in turn watches the others. */
+    /* The hardware watchdog restarts the chip if this loop stops for a minute (sdkconfig.defaults); this loop in
+     * turn watches the others. */
+    crash_watched(xTaskGetCurrentTaskHandle());
     esp_task_wdt_add(NULL);
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(500));
         esp_task_wdt_reset();
         int64_t up = esp_timer_get_time() / 1000000, now = uptime_ms();
+        if (g_engine) crash_clock(g_engine->pf.wall_s(g_engine->pf.ctx));
         if (up > 90 && s_unstable_boots) s_unstable_boots = 0; /* this boot is fine */
 
         /* Recovery entered on its own (several crashes in a row, or a power supply that browned out while
@@ -184,14 +191,14 @@ static void housekeeping_task(void *arg)
 
         if (g_engine && !g_ota_active) {
             /* a task that stopped going round its loop is stuck: say so and start over */
-            if (s_beat_vehicle && now - s_beat_vehicle > 3 * 60 * 1000) restart_cleanly("the vehicle task stopped responding");
+            if (s_beat_vehicle && now - s_beat_vehicle > 3 * 60 * 1000) restart_cleanly("the vehicle task stopped responding", s_t_vehicle);
             bool uploading = g_engine->sync.busy && now - g_engine->sync.last_activity_ms < 3 * 60 * 1000;
-            if (s_beat_sync && now - s_beat_sync > 10 * 60 * 1000 && !uploading) restart_cleanly("the network task stopped responding");
+            if (s_beat_sync && now - s_beat_sync > 10 * 60 * 1000 && !uploading) restart_cleanly("the network task stopped responding", s_t_sync);
             /* Internal memory that keeps running out ends in a crash sooner or later; restart while the
              * car is parked instead, or at once if it is nearly gone. */
             size_t free_int = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
             low_heap = free_int < 20 * 1024 ? low_heap + 1 : 0;
-            if (free_int < 8 * 1024 || (low_heap > 120 && g_engine->vs == CN_VS_OFF)) restart_cleanly("internal memory is running out");
+            if (free_int < 8 * 1024 || (low_heap > 120 && g_engine->vs == CN_VS_OFF)) restart_cleanly("internal memory is running out", NULL);
         }
 
         /* button: a press opens the access point for 15 minutes; holding it 10 s resets the settings */
@@ -352,12 +359,18 @@ void app_main(void)
         cn_log(g_engine, 'i', "Woke from sleep: button pressed");
     else if (woke)
         cn_log(g_engine, 'i', "Woke from sleep: battery at %.2f V (lowest while asleep %.2f V)", (double)s_wake_v, (double)s_wake_vmin);
+    char *crash = crash_text();
+    if (crash) {
+        cn_crash_keep(g_engine, crash);
+        crash_clear();
+    }
     if (watchdog && woke)
         cn_log(g_engine, 'w', "The restart after waking hung and the watchdog finished it (reset reason %d)", (int)rr);
     else if (watchdog && slept)
         cn_log(g_engine, 'e', "The watchdog restarted the device while it was asleep (reset reason %d)", (int)rr);
-    else if (rr == ESP_RST_PANIC || watchdog || rr == ESP_RST_BROWNOUT)
+    else if (!crash && (rr == ESP_RST_PANIC || watchdog || rr == ESP_RST_BROWNOUT))
         cn_log(g_engine, 'e', "Previous run ended abnormally (reset reason %d)", (int)rr);
+    free(crash);
     s_sleep_note = 0;
     s_wake_note = 0;
     if (s_rtc_lost) {

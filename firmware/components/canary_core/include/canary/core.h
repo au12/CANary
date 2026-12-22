@@ -1072,6 +1072,10 @@ bool cn_sums_find(const char *sums, const char *name, char hex[65]);
 /* The device log (device.log.1 then device.log) with the VIN's serial part, the Wi-Fi network names and
  * the Glovebox address taken out, for sending with a problem report. */
 void cn_support_log(cn_engine *e, cn_buf *out);
+/* The last crash, in the words the firmware put it in at the next start (firmware/main/crash.c): kept on storage beside
+ * the one before it, said in the log, and part of debug mode's record. The other gives both back, newest first. */
+void cn_crash_keep(cn_engine *e, const char *text);
+void cn_crash_text(cn_engine *e, cn_buf *out);
 /* The same, for any text: the VIN's serial part, network names, the Glovebox address. */
 void cn_redact_text(cn_engine *e, cn_buf *b);
 

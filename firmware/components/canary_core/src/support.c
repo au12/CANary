@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "canary/core.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -68,6 +69,56 @@ void cn_support_log(cn_engine *e, cn_buf *out)
             cn_buf_printf(&b, "%s +%llds %c %s\n", ts, (long long)(ev->t_mono / 1000), ev->level, ev->text);
         }
         unlock(e);
+    }
+    cn_redact_text(e, &b);
+    if (b.p) cn_buf_put(out, b.p, b.len);
+    cn_buf_free(&b);
+}
+
+void cn_crash_keep(cn_engine *e, const char *text)
+{
+    if (!text || !*text) return;
+    cn_log(e, 'e', "%.*s", (int)strcspn(text, "\n"), text);
+    for (const char *p = text + strcspn(text, "\n"); *p;) {
+        size_t n = strcspn(++p, "\n");
+        if (n) cn_trace(e, "crash", "%.*s", (int)n, p);
+        p += n;
+    }
+    const char *dir = e->pf.data_dir ? e->pf.data_dir(e->pf.ctx) : NULL;
+    if (!dir) return;
+    char path[200], old[200];
+    snprintf(path, sizeof(path), "%s/crash.txt", dir);
+    snprintf(old, sizeof(old), "%s/crash.txt.1", dir);
+    lock(e);
+    remove(old);
+    rename(path, old);
+    FILE *f = fopen(path, "wb");
+    if (f) {
+        fputs(text, f);
+        fclose(f);
+    }
+    unlock(e);
+}
+
+void cn_crash_text(cn_engine *e, cn_buf *out)
+{
+    const char *dir = e->pf.data_dir ? e->pf.data_dir(e->pf.ctx) : NULL;
+    if (!dir) return;
+    cn_buf b;
+    cn_buf_init(&b);
+    static const char *const files[] = {"crash.txt", "crash.txt.1"};
+    for (int i = 0; i < 2; i++) {
+        char path[200];
+        snprintf(path, sizeof(path), "%s/%s", dir, files[i]);
+        size_t n = 0;
+        lock(e);
+        char *text = cn_file_size(path) < 16 * 1024 ? cn_read_file(path, &n) : NULL;
+        unlock(e);
+        if (text && n) {
+            cn_buf_put(&b, text, n);
+            if (text[n - 1] != '\n') cn_buf_puts(&b, "\n");
+        }
+        free(text);
     }
     cn_redact_text(e, &b);
     if (b.p) cn_buf_put(out, b.p, b.len);

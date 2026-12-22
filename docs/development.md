@@ -121,6 +121,26 @@ off. Add one wherever a failure would otherwise leave you guessing: what was ask
 long it took. Keep keys, codes, network names and addresses out of it; the readers clean the text again
 (`cn_redact_text`), but don't rely on it.
 
+## A crash report
+
+`firmware/main/crash.c` notes a crash inside ESP-IDF's panic handler, and the next start puts it into
+words: the first line says what, `build` which firmware, `stack` the way there. A support bundle has it
+under `crash`, a phone's report in `canary/bundle.json`. To turn the addresses into functions and lines:
+
+```
+git checkout v0.8.0                    # the version the report names
+cd firmware && idf.py build
+../tools/crash_lines.py build/canary.elf < bundle.json
+```
+
+The build is reproducible: the same source gives the same firmware, byte for byte, wherever it is built,
+so this works for a release long after it was made. `crash_lines.py` says so when the ELF is another one.
+
+`tools/crash-rig/run.sh` runs `crash.c` in Espressif's emulator, crashing on purpose in every way there is
+a line for (a null pointer, an abort, a stack that overflows, a call into nowhere, the hardware watchdog,
+a task that waits or spins), and checks that each says what it was and where. Run it after changing
+`crash.c` or moving to another ESP-IDF version.
+
 ## The web page
 
 `firmware/web` is plain HTML, CSS and JavaScript with no build step and no dependencies. The
@@ -170,6 +190,7 @@ firmware/main/ble.c        Bluetooth: up to three phones, their pieces in and ou
 firmware/main/update.c     firmware updates, from GitHub or a phone
 firmware/main/net.c        Wi-Fi: known networks, own access point, captive portal, mDNS, network time
 firmware/main/web.c        the HTTP server, firmware update
+firmware/main/crash.c      what a crash looked like, kept across the restart
 firmware/main/hal.c        voltage, light, clock, the board's other chips
 firmware/main/sdcard.c     the SD card
 firmware/main/board.h      pin maps

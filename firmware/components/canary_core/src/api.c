@@ -1099,6 +1099,27 @@ static void snapshot_json(cn_engine *e, cn_jw *w)
     cn_jw_end_obj(w);
 }
 
+/* A text as an array of its lines: the newest `most` of them, or those in its last `bytes`; 0 = no such limit. */
+static void jw_lines(cn_jw *w, cn_buf *text, int most, size_t bytes)
+{
+    size_t start = bytes && text->len > bytes ? text->len - bytes : 0;
+    while (start && start < text->len && text->p[start - 1] != '\n') start++;
+    int lines = 0;
+    for (size_t i = start; i < text->len; i++)
+        if (text->p[i] == '\n') lines++;
+    int skip = most && lines > most ? lines - most : 0;
+    cn_jw_arr(w);
+    char *line = text->p ? text->p + start : NULL;
+    while (line && *line) {
+        char *nl = strchr(line, '\n');
+        if (nl) *nl = 0;
+        if (skip > 0) skip--;
+        else if (*line) cn_jw_str(w, line);
+        line = nl ? nl + 1 : NULL;
+    }
+    cn_jw_end_arr(w);
+}
+
 static void api_support_file(cn_engine *e, const char *what, cn_api_resp *r)
 {
     char day[12];
@@ -1127,47 +1148,30 @@ static void api_support_file(cn_engine *e, const char *what, cn_api_resp *r)
         cn_jw_obj(&w);
         cn_jw_kstr(&w, "kind", "canary-support");
         cn_jw_kstr(&w, "firmware", CN_FW_VERSION);
+        cn_buf text;
+        cn_buf_init(&text);
+        cn_crash_text(e, &text); /* the last two crashes; nothing when there were none */
+        if (text.len) {
+            cn_jw_key(&w, "crash");
+            jw_lines(&w, &text, 0, 0);
+        }
+        cn_buf_free(&text);
         cn_jw_key(&w, "debug");
         debug_json(e, &w);
         cn_jw_key(&w, "snapshot");
         snapshot_json(e, &w);
-        cn_buf log;
-        cn_buf_init(&log);
-        cn_support_log(e, &log);
+        cn_buf_init(&text);
+        cn_support_log(e, &text);
         cn_jw_key(&w, "log");
-        cn_jw_arr(&w);
-        /* the newest 3,000 lines are plenty; the log on its own has all of them */
-        int lines = 0;
-        for (size_t i = 0; i < log.len; i++)
-            if (log.p[i] == '\n') lines++;
-        int skip = lines > 3000 ? lines - 3000 : 0;
-        char *line = log.p;
-        while (line && *line) {
-            char *nl = strchr(line, '\n');
-            if (nl) *nl = 0;
-            if (skip > 0) skip--;
-            else if (*line) cn_jw_str(&w, line);
-            line = nl ? nl + 1 : NULL;
-        }
-        cn_jw_end_arr(&w);
-        cn_buf_free(&log);
+        jw_lines(&w, &text, 3000, 0); /* plenty; the log on its own has all of them */
+        cn_buf_free(&text);
         /* and the end of debug mode's record, when it was on */
         cn_trace_save(e, true);
-        cn_buf_init(&log);
-        cn_trace_text(e, &log);
+        cn_buf_init(&text);
+        cn_trace_text(e, &text);
         cn_jw_key(&w, "trace");
-        cn_jw_arr(&w);
-        size_t start = log.len > 400 * 1024 ? log.len - 400 * 1024 : 0;
-        while (start && start < log.len && log.p[start - 1] != '\n') start++;
-        line = log.p ? log.p + start : NULL;
-        while (line && *line) {
-            char *nl = strchr(line, '\n');
-            if (nl) *nl = 0;
-            if (*line) cn_jw_str(&w, line);
-            line = nl ? nl + 1 : NULL;
-        }
-        cn_jw_end_arr(&w);
-        cn_buf_free(&log);
+        jw_lines(&w, &text, 0, 400 * 1024);
+        cn_buf_free(&text);
         cn_jw_end_obj(&w);
         snprintf(r->download_name, sizeof(r->download_name), "canary-support-%s.json", day);
     }
