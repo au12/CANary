@@ -42,6 +42,8 @@ Then open `http://localhost:8088`.
 | `--link PORT` | The Bluetooth link on a TCP port, for the Glovebox apps' own code to talk to: each piece is preceded by its length in two bytes |
 | `--link-kbps N`, `--link-latency MS` | How fast that link is, and how late |
 | `--link-drop N`, `--link-stall MS` | It drops about every N seconds; it goes silent for that long now and then |
+| `--dongle MS` | Read the car through a simulated OBD dongle that takes this long for a command, as the phone apps do |
+| `--bus N` | With `--dongle`, a car from before CAN: 1 and 2 J1850, 3 ISO 9141, 4 and 5 KWP2000 |
 | `--port`, `--profiles`, `--web` | Listening port and source folders |
 
 To fill a Glovebox with two weeks of history for a car that is getting worse:
@@ -50,6 +52,22 @@ To fill a Glovebox with two weeks of history for a car that is getting worse:
 build-host/canary-sim --scenario worn --days 14 --wear 2.5 --tz -300 \
     --glovebox http://localhost:8080 --vehicle 1
 ```
+
+## A simulated dongle
+
+`canary-elm` is the simulated car behind a simulated OBD dongle on a TCP port, the way Wi-Fi dongles are reached. For the phone
+apps' code, or by hand with `nc localhost 35000`:
+
+```
+build-host/canary-elm --port 35000 --scenario bmw --latency 60 --minutes 12
+```
+
+`--scenario bmw|worn|generic`, `--bus 1..5` for a car from before CAN, `--clone 1` for a dongle that lacks what cheap ones lack,
+`--parked 1` for the ignition on without a drive, `--speed X`. Glovebox's `apps/android/tools/dongle-rig.sh` and
+`tools/link-rig/dongle.sh` run both apps' own code against it.
+
+`sim/simelm.c` is the dongle. When a real one does something odd, a dongle report says what: make the simulated one do it too,
+add it to `test_dongle_manners`, then change the driver.
 
 ## Replaying a real drive
 
@@ -85,7 +103,7 @@ build-host/canary-soak 120
 
 `host/fuzz/` has libFuzzer harnesses for everything that reads outside input: expressions,
 profiles, settings, trouble-code and bit decoding, ISO-TP against a hostile bus, the web API,
-server replies during a sync, trip logs and summaries found on the card, and whatever a phone may
+server replies during a sync, an OBD dongle that says anything at any time, trip logs and summaries found on the card, and whatever a phone may
 send over Bluetooth. They run with
 AddressSanitizer and UndefinedBehaviorSanitizer and also check a few promises: no frame on the
 bus starts a service outside the read-only list, every JSON reply parses and is valid UTF-8,
@@ -94,7 +112,7 @@ and settings read back exactly as written.
 ```
 sudo apt install clang libclang-rt-18-dev
 cmake -S host -B build-fuzz -G Ninja -DCMAKE_C_COMPILER=clang -DCANARY_FUZZ=ON
-ninja -C build-fuzz fuzz_expr fuzz_bytes fuzz_isotp fuzz_profile fuzz_config fuzz_api fuzz_sync fuzz_trips fuzz_link
+ninja -C build-fuzz fuzz_expr fuzz_bytes fuzz_isotp fuzz_elm fuzz_profile fuzz_config fuzz_api fuzz_sync fuzz_trips fuzz_link
 mkdir -p corpus/api && build-fuzz/fuzz_api -max_total_time=300 corpus/api
 ```
 
@@ -239,6 +257,11 @@ build-host/canary-sim --scenario worn --state /tmp/fx --fast-forward 1200 --wifi
 #   gzip -9 -n -c <id>.cnl        -> fixtures/trip.cnl.gz
 #   curl localhost:8088/api/profile -> fixtures/profile.json   (with the simulator running)
 #   profiles/tests/expr_vectors.json -> fixtures/expr_vectors.json
+
+# and the drive read through a dongle, which has rules of its own (#hold, docs/log-format.md):
+build-host/canary-sim --scenario worn --state /tmp/fx2 --fast-forward 1900 --minutes 25 --wifi never --dongle 60
+#   <id>.json                     -> fixtures/dongle-summary.json
+#   gzip -9 -n -c <id>.cnl        -> fixtures/dongle-trip.cnl.gz
 ```
 
 ## Generated documentation

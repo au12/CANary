@@ -90,6 +90,9 @@ Reply:
 | `tz_offset_min` | Optional. The server's offset from UTC today, in minutes. Sent only by a server that knows its time zone; the device adopts it, which keeps local dates right across daylight saving changes. |
 | `packed_uploads` | Optional. `1`: the server takes packed drives (below). |
 
+When the engine runs in a phone app with an OBD dongle, the check-in also has the `dongle` object of
+[`GET /api/status`](device-api.md#get-apistatus), and the device's id begins with `phone-`.
+
 ### `PUT /api/canary/profile?hash=H`
 
 The body is the resolved vehicle profile as JSON. `H` is the FNV-1a 32-bit hash of the body,

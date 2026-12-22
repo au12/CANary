@@ -41,6 +41,9 @@ that has not been refreshed within its shelf life (5 seconds for fast and medium
 permanent codes from the engine, and the stored and pending codes of every other control unit
 the profile lists.
 
+**Through an OBD dongle** the same engine runs in the phone, and everything above goes more slowly: how it makes do is in
+[dongles.md](dongles.md#how-a-slow-connection-is-used).
+
 ## Read-only, by construction
 
 Every request passes through one function that sends it only if its service is on this list:

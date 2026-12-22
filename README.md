@@ -4,7 +4,7 @@
 
 <h1 align="center">CANary</h1>
 
-<p align="center">The canary in the coal mine for your engine.<br>Open firmware for the MeatPi WiCAN Pro that watches a car's health on every drive, keeps its odometer up to date in <a href="https://github.com/au12/glovebox">Glovebox</a> and turns what it records into a weekly report.</p>
+<p align="center">The canary in the coal mine for your engine.<br>Open firmware for the MeatPi WiCAN Pro, and an engine that also runs in a phone with an ordinary OBD dongle. It watches a car's health on every drive, keeps its odometer up to date in <a href="https://github.com/au12/glovebox">Glovebox</a> and turns what it records into a weekly report.</p>
 
 ![Health page on the device](docs/screenshots/device-health.png)
 
@@ -87,6 +87,10 @@ A car is described by a profile: a JSON file that lists what to ask for, how to 
 
 ## What you need
 
+The short way: an OBD dongle with Bluetooth and the [Glovebox](https://github.com/au12/glovebox) phone app. The app runs the same engine and reads the car through the dongle while you drive. It is slower and needs the phone in the car. Which dongles, what they can't do, and how to send in one nobody has tried: [docs/dongles.md](docs/dongles.md).
+
+For everything on this page, a device of its own:
+
 - A MeatPi WiCAN Pro (the OBD-II adapter behind the open [wican-fw](https://github.com/meatpiHQ/wican-fw) project). The older WiCAN with the ESP32-C3 is not supported: it has neither the memory nor the SD card slot.
 - A microSD card, recommended. Any size from 4 GB; a 32 GB card holds years of driving. Without one, CANary keeps drives in its own 6 MB of flash (a few hours of driving) until Glovebox has them.
 - For the Glovebox side: the Glovebox app on a phone that rides along, or Wi-Fi that reaches where the car is parked. Either is enough.
@@ -107,7 +111,7 @@ CANary uses the same flash layout as the stock firmware, so you can go back the 
 
 ## Connecting Glovebox
 
-The easy way is the Glovebox phone app: in the car with the ignition on, **Settings > CANary > Look for CANary**, then tap it. The app works out which car it is in from the VIN and checks that Glovebox hears from it. After that the phone connects by itself in the car, collects every drive and brings it to Glovebox, with or without internet on the way. CANary needs no Wi-Fi, address or key for that. How it works is in [docs/phone-link.md](docs/phone-link.md).
+The easy way is the Glovebox phone app: in the car with the ignition on, **Settings > Car device > Add a device**, then tap it. The app works out which car it is in from the VIN and checks that Glovebox hears from it. After that the phone connects by itself in the car, collects every drive and brings it to Glovebox, with or without internet on the way. CANary needs no Wi-Fi, address or key for that. How it works is in [docs/phone-link.md](docs/phone-link.md).
 
 Without the app:
 
@@ -144,11 +148,13 @@ Tested, for every release:
 - The whole engine (bus protocol, polling, checks, trip recording, upload, power decisions) runs unmodified on a desktop against a simulated car, with about 1,000 automated checks over whole simulated drives and 60 simulated days of use.
 - The pages in a real browser at phone and desktop sizes: every Settings page, downloads in a browser and in the phone app's way, updating, testing a car for a profile and the profile tools (`tools/ui-check.js`).
 - The full path from device to Glovebox: a simulated fortnight of driving uploaded over the real protocol, analysed by the server and compared with the device's own verdicts.
+- An OBD dongle: a simulated one, slow, with the habits of cheap clones, on every kind of bus from CAN to KWP2000. A healthy car gets no finding through any of them, and both apps' own code records a drive through it and brings it to a real server.
 - The way through a phone: the engine, both apps' own link code and a real server, over a simulated radio that is slow, stalls and drops every few seconds, with CANary restarting halfway and two phones in one car.
 - The firmware builds for the WiCAN Pro without warnings.
 
 On a real car: the Tiguan above, its drives uploaded to Glovebox. Not yet:
 
+- **CANary's checks through an OBD dongle.** The Veepeak has read a 435i's odometer daily since November; whole drives through a dongle are new in 0.9 and tested with simulated ones only.
 - **Any other car,** on the road. The BMW profile's readings, scaling and checks are unconfirmed beyond the odometer.
 - **A tuned engine's limits.** The wider limits behind "The engine has a tune" are first values.
 - **Current draw while asleep.** Not measured. If the car will stand for weeks, unplug the device until this is known.
@@ -157,7 +163,8 @@ On a real car: the Tiguan above, its drives uploaded to Glovebox. Not yet:
 
 1. With the ignition on and the engine off, open **Settings > Test this car for a profile** and run the **Standard** test (about 20 minutes; a battery charger helps). It only reads.
 2. Download the report and attach it to [a car report](https://github.com/au12/CANary/issues/new?template=car-report.md), with the year, model and engine.
-3. If something did not work, **Settings > Help and support** has the support bundle: one file with what is needed to find the cause.
+3. **Have an OBD dongle?** The Glovebox app's **Help and support > Test an OBD dongle** says what it can do and makes the file to [send in](https://github.com/au12/CANary/issues/new?template=dongle.yml). It needs no account.
+4. If something did not work, **Settings > Help and support** has the support bundle: one file with what is needed to find the cause.
 
 The files leave out the VIN's serial part, unit serial numbers, network names, addresses and keys. What the report holds is in [docs/vehicle-report.md](docs/vehicle-report.md).
 
@@ -171,6 +178,7 @@ The files leave out the VIN's serial part, unit serial numbers, network names, a
 | [Vehicle profiles](docs/profiles.md) | Adding a car or a check |
 | [Log format](docs/log-format.md) | The raw recording of a drive |
 | [Device API](docs/device-api.md) | What the web page uses, for your own tools |
+| [OBD dongles](docs/dongles.md) | Which work, what they can't do, sending one in |
 | [Phone link](docs/phone-link.md) | How a phone connects, collects the drives and shows the pages |
 | [Vehicle report](docs/vehicle-report.md) | What "Test this car for a profile" asks and saves |
 | [Server protocol](docs/server-protocol.md) | What the device sends to Glovebox |

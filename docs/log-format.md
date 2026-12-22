@@ -48,6 +48,7 @@ Lines beginning with `#`, before the first reading.
 | `#profile <id> <hash>` | The vehicle profile and the hash of its resolved form |
 | `#trip <id>` | The drive's id |
 | `#start <unix>` | Start time in Unix seconds, or `0` if the clock was not set |
+| `#hold fast=<ms> medium=<ms> slow=<ms> rare=<ms>` | Only in drives read through an OBD dongle (since 0.9): how long a reading of each rate is good for, in place of the times below. In such a drive every reading is written when it is taken, changed or not, and a fast or medium reading counts for a check only if it was taken after the check's conditions came true. |
 | `#sig <n> <id> <unit> <rate> <name…>` | One line per signal of the profile: its column number, id, unit (`-` for none), polling rate and name. Every signal of the profile is listed, including ones this car never answers. |
 
 ### Readings
@@ -69,7 +70,7 @@ intervals, so that a reader can tell "unchanged" from "stopped answering":
 | once | 60 s | never |
 
 To reconstruct the car's state at a moment, take each signal's most recent reading and discard
-those older than the stale time. This is what the checks do, on the device and in Glovebox.
+those older than the stale time (or `#hold`'s). This is what the checks do, on the device and in Glovebox.
 
 ### Events
 

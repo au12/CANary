@@ -22,6 +22,9 @@ profile yourself ([profiles.md](profiles.md)).
 | Thorough | about an hour | Further ranges, round every unit |
 | Everything | hours | Every identifier (0000 to FFFF) of every unit. Stop it any time; what it found is kept. |
 
+It works through an OBD dongle too, from the Glovebox app (**Car device**, open the dongle's live data, then **Settings**), and
+takes several times as long.
+
 ## What it asks
 
 1. **Standard OBD-II.** The support lists (`01 00`, `01 20`, …) from every unit that answers the

@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.9.0 — 2026-12-22
+
+CANary no longer needs a CANary device. The same engine runs in the Glovebox apps for Android and iPhone (0.13) and reads the
+car through an ordinary OBD dongle. If you have a WiCAN Pro, little changes; update when it suits you.
+
+### Added
+- **A driver for OBD dongles** with an ELM327 command set. It learns what a dongle can do by trying, copes with clones that claim
+  more than they know, uses BMW's addressing where the dongle has it, and starts over after a dropped connection without
+  losing the drive.
+- **A pace for slow connections.** Through a dongle the reading that is most overdue goes first, several go into one request
+  where the car allows it, and readings that are compared are asked for together and thrown away if they took over half a
+  second. A healthy simulated car gets no false finding at any speed. [docs/dongles.md](docs/dongles.md) has the details.
+- **Cars from before CAN** through a dongle: J1850, ISO 9141 and KWP2000, with the standard readings and codes.
+- **"Test an OBD dongle"** in the apps' Help and support. It says in plain words what a dongle can do and makes one file to send
+  in, with a form for it here. `tools/dongle_report.py` reads the file and writes the entry for `dongles/known.json`.
+- `canary-elm`, a simulated dongle on a TCP port, and `canary-sim --dongle`.
+
+### Changed
+- Drives read through a dongle say how long each kind of reading is good for (`#hold` in the recording). Glovebox 0.13 reads it;
+  older versions judge such drives too strictly.
+- CANary's pages inside the app show the dongle and its speed on the About page.
+
+### Not tried on a real car yet
+Whole drives through a real dongle. Everything above was tested with simulated ones; the real Veepeak has only read the odometer.
+
 ## v0.8.1 — 2026-12-22
 
 Fixes 0.8.0 restarting again and again while a phone was connected, which kept drives from being copied.

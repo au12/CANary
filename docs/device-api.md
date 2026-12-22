@@ -83,6 +83,16 @@ in smaller ones where the connection is slow.
 `off`. `health.worst` is `ok`, `advisory`, `warning`, `critical` or `nodata`. `sync.mode` is
 `canary` (Glovebox), `lubelogger` (odometer only) or `none`.
 
+In a phone app, reading the car through an OBD dongle, there is also
+
+```json
+"dongle": { "id": "ELM327 v1.5", "ready": true, "protocol": 6, "protocol_name": "CAN 500 kbit/s, 11-bit",
+            "ms": 71, "requests": 5210, "no_data": 12, "errors": 0, "timeouts": 0, "combined": 1833, "too_slow": 0 }
+```
+
+`ms` is what one request takes, `combined` how many requests asked for several readings at once, `too_slow` how many sets of
+readings that belong together took too long to compare.
+
 ### A check, from `GET /api/findings`
 
 ```json

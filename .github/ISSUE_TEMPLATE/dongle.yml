@@ -1,0 +1,32 @@
+name: An OBD dongle to support
+description: You ran "Test an OBD dongle" in the Glovebox app, whether it went well or not
+title: "Dongle: "
+labels: ["dongle"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. The file the app made says how the dongle connects, which commands it knows and how quick it is: that is what's needed to support it, or to say it can't be. It leaves out Bluetooth addresses and the last six characters of the VIN.
+  - type: textarea
+    id: file
+    attributes:
+      label: The file
+      description: Drag `glovebox-dongle-….json` in here. On a phone, tap the paperclip; the Android app saved it in Downloads, on an iPhone choose Save to Files first.
+    validations:
+      required: true
+  - type: input
+    id: dongle
+    attributes:
+      label: Which dongle is it?
+      description: The name on it or on the box, and where it's sold. The name it shows over Bluetooth is often something else.
+      placeholder: Vgate iCar Pro BLE 4.0
+  - type: input
+    id: car
+    attributes:
+      label: Which car was it in?
+      placeholder: 2014 Mazda 3 2.0, petrol
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?
+      description: Does it work with another app? With one that needs a setting for it?

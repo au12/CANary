@@ -5,6 +5,8 @@ Items move up when someone needs them; [say so in an issue](https://github.com/a
 
 ## Shipped
 
+- **0.9.0** Any OBD dongle: the engine runs in both phone apps and reads the car through an ELM327 dongle; a read schedule for
+  slow connections; cars from before CAN; "Test an OBD dongle" for the ones nobody has tried, and a list of known ones.
 - **0.8.1** Out of the restart loop: CANary's own memory comes from the external chip, the profile list is made
   at build time, no restart or sleep under a task that is using the card, recovery mode only after real crashes.
 - **0.8.0** Drives by themselves: the phone collects them over Bluetooth while they are recorded and delivers
@@ -29,7 +31,20 @@ Items move up when someone needs them; [say so in an issue](https://github.com/a
   frames, battery health and service counters; a tuned-engine setting; the discovery tool;
   readings marked when confirmed on a car.
 
-## 1. The first real drive
+## 1. Any car, any dongle
+
+The top priority from here on: someone with any car and any dongle should get something useful, and be able to help when they
+don't.
+
+- **Whole drives through a dongle on real cars.** 0.9 was tested with simulated dongles; the 435i with the Veepeak is first.
+- **Grow the list of dongles** ([docs/dongles.md](docs/dongles.md)) from the reports people send, OBDLink and Vgate first:
+  they are the quick ones.
+- **OBDLink's own commands** (`ST…`): it can filter and time by itself, which should make it several times faster.
+- **Pick checks by what the car has,** so an unknown car with standard readings only shows fewer "not available" lines.
+- **Profiles from the reports** of "Test this car for a profile", which works with a dongle too.
+- **Wi-Fi dongles for whole drives,** if Android can keep one network for the dongle without losing the others.
+
+## 2. The first real drive
 
 The Tiguan has now recorded thirteen drives (0.3.0 and 0.4.0), and they reshaped the profile. Still to do:
 
@@ -50,17 +65,18 @@ The Tiguan has now recorded thirteen drives (0.3.0 and 0.4.0), and they reshaped
 - Check the hardware drivers on the device itself: SD card, clock, light, button, recovery.
 - Measure the current drawn while asleep, and move to a deeper sleep if it is not negligible.
 
-## 2. Making it dependable
+## 3. Making it dependable
 
 - **Install from the browser.** A web installer, so a first flash needs a USB cable and
   nothing else.
 - **Recording without an SD card.** Keep the current drive in memory and upload it at the next
   Wi-Fi contact.
-- **Faster polling.** Ask for several readings in one request where the control unit allows.
+- **Faster polling on the device.** Ask for several readings in one request where the control unit allows, as 0.9 does through
+  a dongle.
 - **Profile updates without reflashing.** Fetch new and corrected vehicle profiles from the
   repository.
 
-## 3. Seeing more
+## 4. Seeing more
 
 - **Trends for the car's own tests and the battery** week to week in Glovebox, not only the latest figures.
 - **Fill-ups:** recognise a refuel from the fuel level and offer it to Glovebox as a fuel
@@ -69,7 +85,7 @@ The Tiguan has now recorded thirteen drives (0.3.0 and 0.4.0), and they reshaped
 - **Hybrids and electric cars:** drives that begin without an engine starting, and battery
   state-of-health readings.
 
-## 4. More cars
+## 5. More cars
 
 Help wanted most: **Settings > Test this car for a profile** makes the report a profile is written
 from, and anyone can send one.
@@ -80,7 +96,7 @@ from, and anyone can send one.
 - **Cars without CAN on the diagnostic port,** through the WiCAN Pro's interpreter chip.
 - A place to share profiles and the cars they were confirmed on.
 
-## 5. Glovebox
+## 6. Glovebox
 
 - **Merge the CANary section into the main line,** with a setting to hide it for vehicles that
   have no device.
@@ -92,7 +108,7 @@ from, and anyone can send one.
 - **Home Assistant.** Publish each car's odometer, verdict and findings, so they can be used in
   dashboards and automations without the device being awake.
 
-## 6. Glovebox for people who do not run servers
+## 7. Glovebox for people who do not run servers
 
 Today Glovebox is a Docker container, which suits people who already run a home server and
 nobody else. CANary is only as approachable as the thing it reports to, so the aim is a

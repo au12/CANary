@@ -600,7 +600,7 @@ const Health = {
   /* What is still missing before CANary can do its whole job. Disappears once both are done. */
   setup(st) {
     const rows = [];
-    if (!st.net.connected && !st.phones) rows.push(['Join your home Wi-Fi', 'CANary syncs whenever the car comes home. Or pair the Glovebox app to carry the drives.', 'wifi']);
+    if (!st.net.connected && !st.phones && !window.CANARY_APP_ENGINE) rows.push(['Join your home Wi-Fi', 'CANary syncs whenever the car comes home. Or pair the Glovebox app to carry the drives.', 'wifi']);
     if (!st.sync.configured) rows.push(['Connect to Glovebox', 'It keeps the odometer up to date and turns your drives into a weekly report.', 'glovebox']);
     if (!rows.length) return '';
     return `<h2 class="group-title">Finish setting up</h2><div class="sheet">${rows.map(r => `<div class="setup">${lamp('nodata')}<div><b>${r[0]}</b><span>${r[1]}</span></div><a class="btn small" href="#/device/${r[2]}">Set up</a></div>`).join('')}</div>`;
@@ -695,7 +695,7 @@ const Live = {
     if (!body) return;
     const vs = S.st.vehicle.state, st = S.st.vehicle;
     const sub = vs === 'running' || vs === 'ignition_on'
-      ? `Reading ${st.signals_live} values from the car, the fastest several times a second.${st.learning ? ` Still working out what this car answers (${st.learning} requests left to try).` : ''}`
+      ? `Reading ${st.signals_live} values from the car, ${st.dongle ? 'as quickly as the OBD dongle lets it' : 'the fastest several times a second'}.${st.learning ? ` Still working out what this car answers (${st.learning} requests left to try).` : ''}`
       : 'The car is off, so nothing is being read. Values appear when the ignition is switched on.';
     $('#lvSub').textContent = sub;
     $('#lvMark').hidden = !S.st.trip.active;
