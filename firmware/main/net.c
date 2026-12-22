@@ -340,6 +340,7 @@ void net_poll(void)
 }
 
 bool net_wifi_connected(void) { return s_connected; }
+int net_ap_clients(void) { return s_ap_on ? s_ap_clients : 0; }
 
 void net_stop(void)
 {

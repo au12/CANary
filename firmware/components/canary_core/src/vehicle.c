@@ -433,7 +433,9 @@ static bool load_profile(cn_engine *e, const char *id)
 static void pick_profile_for_vin(cn_engine *e, char *out, size_t n)
 {
     cn_strlcpy(out, "generic-obd2", n);
-    char *index = e->loader(e->loader_ctx, CN_PROFILE_INDEX);
+    char *index = e->loader(e->loader_ctx, CN_PROFILE_MATCHES);
+    bool brief = index != NULL; /* it says itself which car each is for */
+    if (!brief) index = e->loader(e->loader_ctx, CN_PROFILE_INDEX);
     cJSON *d = index ? cJSON_Parse(index) : NULL;
     free(index);
     int best = 0;
@@ -442,9 +444,9 @@ static void pick_profile_for_vin(cn_engine *e, char *out, size_t n)
     {
         const cJSON *id = cJSON_GetObjectItemCaseSensitive(it, "id");
         if (!cJSON_IsString(id)) continue;
-        char *doc = e->loader(e->loader_ctx, id->valuestring);
-        if (!doc) continue;
-        int score = cn_profile_match_vin(doc, e->vin);
+        char *doc = brief ? NULL : e->loader(e->loader_ctx, id->valuestring);
+        if (!brief && !doc) continue;
+        int score = brief ? cn_profile_match(it, e->vin) : cn_profile_match_vin(doc, e->vin);
         free(doc);
         if (score > best) {
             best = score;

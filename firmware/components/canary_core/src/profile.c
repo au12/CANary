@@ -640,22 +640,25 @@ void cn_profile_free(cn_profile *p)
     free(p);
 }
 
-int cn_profile_match_vin(const char *profile_json, const char *vin)
+int cn_profile_match(const cJSON *doc, const char *vin)
 {
     if (!vin || strlen(vin) < 11) return 0;
-    cJSON *doc = cJSON_Parse(profile_json);
-    if (!doc) return 0;
-    int score = 0;
     const cJSON *match = cJSON_GetObjectItemCaseSensitive(doc, "match");
     const cJSON *pat;
     cJSON_ArrayForEach(pat, cJSON_GetObjectItemCaseSensitive(match, "vin"))
     {
         if (cJSON_IsString(pat) && cn_glob(pat->valuestring, vin)) {
-            score = cn_clamp_int(jnum(match, "priority", 10), -1000, 1000);
-            if (score < 1) score = 1;
-            break;
+            int score = cn_clamp_int(jnum(match, "priority", 10), -1000, 1000);
+            return score < 1 ? 1 : score;
         }
     }
+    return 0;
+}
+
+int cn_profile_match_vin(const char *profile_json, const char *vin)
+{
+    cJSON *doc = cJSON_Parse(profile_json);
+    int score = cn_profile_match(doc, vin);
     cJSON_Delete(doc);
     return score;
 }

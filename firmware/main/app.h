@@ -14,6 +14,16 @@ extern bool g_recovery;      /* started in recovery mode: Wi-Fi access point and
 extern char g_device_id[20]; /* canary-xxxxxx, from the MAC address */
 extern volatile bool g_ota_active; /* a firmware upload is being received */
 
+/* rest.c: the vehicle, network and link tasks have a place at the top of their loops where they can be made to wait:
+ * there they hold no lock and have no file open. Letting go of the card under a task that is reading or writing it
+ * is a crash (0.8.0 did when a drive was being packed as it restarted or went to sleep), so before that they are
+ * all brought to a stop. app_rest gives the ones that did not get there in time: one hangs, or waits for a server.
+ * app_resume lets them go on. */
+typedef enum { APP_VEHICLE = 1, APP_SYNC = 2, APP_LINK = 4 } app_task;
+void app_rest_point(app_task who);
+uint32_t app_rest(uint32_t who, int max_ms, void (*tick)(void));
+void app_resume(void);
+
 /* hal.c */
 void bsp_init(void);
 float bsp_vbat(void);
@@ -69,6 +79,7 @@ void net_init(void);
 void net_poll(void); /* once a second: keeps Wi-Fi in line with the settings and reports status */
 void net_ap_enable(int minutes);
 void net_stop(void);
+int net_ap_clients(void); /* devices on CANary's own access point */
 char *net_scan_json(void);
 
 /* web.c */

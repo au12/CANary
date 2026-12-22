@@ -380,6 +380,7 @@ static void link_task(void *arg)
     ev_t ev;
     int64_t last = 0;
     for (;;) {
+        app_rest_point(APP_LINK);
         if (xQueueReceive(s_q, &ev, pdMS_TO_TICKS(500)) == pdTRUE) {
             slot_t *s = &s_slots[ev.slot];
             switch (ev.kind) {

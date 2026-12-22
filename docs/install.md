@@ -111,7 +111,8 @@ starts when:
 - the button is held while the device is plugged in, or
 - the firmware failed to start properly five times in a row.
 
-The light is purple. Join `CANary-XXXX`, open `http://192.168.4.1`, choose a file (CANary or
+The light is purple, and the Glovebox app can't connect: there is no Bluetooth in recovery mode. After
+crashes it ends by itself, 5 minutes later. Join `CANary-XXXX` (password `canary-setup`), open `http://192.168.4.1`, choose a file (CANary or
 stock) and click **Install**.
 
 ## Flashing over USB

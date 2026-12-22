@@ -6,5 +6,7 @@ idf_component_register(
          "src/trips.c" "src/vehicle.c" "src/sync.c" "src/api.c" "src/extras.c" "src/link.c" "src/pack.c" "src/outbox.c" "src/trace.c" "src/report.c"
          "src/support.c" "src/update.c"
     INCLUDE_DIRS "include"
-    REQUIRES json)
+    REQUIRES json
+    PRIV_REQUIRES cn_mem)
+cn_use_big_memory(${COMPONENT_LIB})
 target_compile_definitions(${COMPONENT_LIB} PUBLIC CN_FW_VERSION="${CANARY_VERSION}")

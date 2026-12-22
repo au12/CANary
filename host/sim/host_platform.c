@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "host_platform.h"
+#include "cJSON.h"
 
 #include <arpa/inet.h>
 #include <dirent.h>
@@ -202,7 +203,8 @@ char *host_profile_loader(void *ctx, const char *id)
 {
     const char *dir = ctx;
     char path[400];
-    if (strcmp(id, CN_PROFILE_INDEX) != 0) {
+    bool matches = !strcmp(id, CN_PROFILE_MATCHES);
+    if (strcmp(id, CN_PROFILE_INDEX) != 0 && !matches) {
         for (const char *c = id; *c; c++)
             if (!((*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '-' || *c == '_')) return NULL;
         snprintf(path, sizeof(path), "%s/%s.json", dir, id);
@@ -240,8 +242,17 @@ char *host_profile_loader(void *ctx, const char *id)
                 }
                 cn_jw_obj(&w);
                 cn_jw_kstr(&w, "id", id2);
-                cn_jw_kstr(&w, "name", name[0] ? name : id2);
-                cn_jw_kstr(&w, "description", desc);
+                if (matches) {
+                    cJSON *d = cJSON_Parse(doc);
+                    char *m = cJSON_PrintUnformatted(cJSON_GetObjectItemCaseSensitive(d, "match"));
+                    cn_jw_key(&w, "match");
+                    cn_jw_raw(&w, m ? m : "{}");
+                    free(m);
+                    cJSON_Delete(d);
+                } else {
+                    cn_jw_kstr(&w, "name", name[0] ? name : id2);
+                    cn_jw_kstr(&w, "description", desc);
+                }
                 cn_jw_end_obj(&w);
                 free(doc);
             }

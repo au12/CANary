@@ -178,11 +178,18 @@ last went round its loop; if the vehicle task stops for three minutes, or the ne
 (not counting an upload that is still moving), the device writes the reason to its log, finishes the
 drive being recorded and restarts. The loop doing that watching is itself under the chip's hardware
 watchdog, which restarts the chip when it stops for a minute. It also restarts if internal memory
-runs low: at once when nearly gone, otherwise once the car is parked. An SD card that stops
+runs low: after ten seconds of next to none, otherwise once the car is parked, and not again within 20
+minutes if that didn't help. An SD card that stops
 answering (pulled out, or failing) is let go and mounted again when it is back. Five crashes within
 a minute and a half of starting put it in recovery mode, which only offers Wi-Fi and the firmware
-update page; after 15 minutes without an update it tries a normal start again, so a weak battery
-that browns out while cranking cannot leave it stuck there. Settings and state are written to flash
+update page: no phone can connect over Bluetooth then. After 5 minutes it tries a normal start again (15
+when someone has joined its network), so a weak battery that browns out while cranking cannot leave it
+stuck there. Restarts that were asked for, and going to sleep, are not crashes and don't count. Before any
+restart or sleep the tasks that use the card are brought to a stop, so it is never let go of under them.
+
+Internal memory is the scarce part: the chip has some 300 KB, the radios, the tasks' stacks and the drivers
+can use no other, and about 70 KB of it stay free in the car. What CANary's own code allocates comes from the
+8 MB of external memory instead, whatever its size (`firmware/components/cn_mem`). Settings and state are written to flash
 only when they change.
 
 When it does crash, or restarts because a task stopped, it says so afterwards: what went wrong, in which

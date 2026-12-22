@@ -261,6 +261,9 @@ static void test_profiles(void)
     char *index = host_profile_loader(PROFILES, CN_PROFILE_INDEX);
     CHECK(index && strstr(index, "\"vw-tiguan-mk2\"") && strstr(index, "Generic OBD-II"));
     free(index);
+    index = host_profile_loader(PROFILES, CN_PROFILE_MATCHES);
+    CHECK(index && strstr(index, "\"vw-tiguan-mk2\"") && strstr(index, "\"vin\"") && strlen(index) < 4096);
+    free(index);
 
     /* every profile that ships must load on its own, with every check it defines able to run */
     DIR *dir = opendir(PROFILES);

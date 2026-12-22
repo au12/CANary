@@ -1,5 +1,37 @@
 # Changelog
 
+## v0.8.1 — 2026-12-22
+
+Fixes 0.8.0 restarting again and again while a phone was connected, which kept drives from being copied.
+If your CANary is in that loop now, see "Getting from 0.8.0 to 0.8.1" below.
+
+### Fixed
+- **CANary ran out of memory whenever its settings were asked for,** and restarted: 6 to 30 seconds after
+  the phone connected, every time. It read all its vehicle profiles just to list their names, and that
+  filled the small internal memory Bluetooth and Wi-Fi depend on. The list is made when the firmware is built
+  now, a settings request takes a few milliseconds instead of a second, and everything CANary allocates
+  comes from the chip's 8 MB of external memory. At its lowest, 40 KB of internal memory stay free where
+  it used to be 1 KB, and about 25 KB more are free all the time.
+- **A restart or going to sleep while a drive was being packed could crash,** because the SD card was let go
+  of under the task that was using it. Every task is brought to a stop first now. The same goes for formatting
+  the card and for a card that is pulled out.
+- **One short dip in memory was enough for a restart.** It has to last ten seconds now, and a restart that
+  didn't help isn't repeated for 20 minutes. The activity list says how much was free.
+- **Planned restarts no longer count towards recovery mode,** nor does going to sleep soon after waking.
+  Recovery mode has no Bluetooth, so five restarts in a row left the phone looking for CANary for 15 minutes.
+  It lasts 5 minutes now unless someone joins its Wi-Fi network, and the activity list mentions it afterwards.
+
+### Added
+- Debug mode's record says how often memory was asked for and not there.
+- `tools/memory-rig` runs the engine on an emulated ESP32-S3 with as little internal memory as in the car, and
+  fails when anything takes it below 24 KB.
+
+### Getting from 0.8.0 to 0.8.1
+Switch the Glovebox app's debug mode off first (it asks for the settings on every connection), then use
+**Settings > Update CANary** as usual. If CANary doesn't stay connected long enough, plug it in with its button
+held until the light turns purple, join its Wi-Fi network `CANary-XXXX` (password `canary-setup`), open
+`http://192.168.4.1` and choose the `.bin` file. That is recovery mode, which 0.8.0's bug doesn't touch.
+
 ## v0.8.0 — 2026-12-21
 
 Drives reach Glovebox by themselves, through the phone in your pocket. It collects them over Bluetooth

@@ -430,6 +430,8 @@ void cn_profile_free(cn_profile *p);
 int cn_profile_signal_index(const cn_profile *p, const char *id);
 /* Does a profile document's "match" block accept this VIN? Returns a score (0 = no match). */
 int cn_profile_match_vin(const char *profile_json, const char *vin);
+struct cJSON;
+int cn_profile_match(const struct cJSON *profile, const char *vin); /* the same for one already parsed */
 
 /* ───────────────────────────── configuration ───────────────────────────── */
 
@@ -845,6 +847,9 @@ void cn_json_findings(cn_engine *e, cn_jw *w); /* monitors with a result */
 void cn_json_dtcs(cn_engine *e, cn_jw *w);
 /* Lists the profiles a loader knows: load(ctx, "@index") returns [{"id":..,"name":..}, …]. */
 #define CN_PROFILE_INDEX "@index"
+/* Optional: which car each is for, [{"id":..,"match":{"vin":[..],"priority":n}}, …]. NULL from a loader without
+ * it: then every profile is read for that. */
+#define CN_PROFILE_MATCHES "@matches"
 void cn_engine_reload_profile(cn_engine *e);
 
 cn_engine *cn_engine_create(const cn_platform *pf, cn_profile_loader loader, void *loader_ctx, const char *device_id,

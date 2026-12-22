@@ -143,6 +143,24 @@ a line for (a null pointer, an abort, a stack that overflows, a call into nowher
 a task that waits or spins), and checks that each says what it was and where. Run it after changing
 `crash.c` or moving to another ESP-IDF version.
 
+## Memory on the device
+
+A desktop has memory without end, so neither the tests nor the simulator notice what the firmware takes from
+the chip's small internal memory. `tools/memory-rig/run.sh` does: it runs the engine with the real profiles on
+an emulated ESP32-S3 that has as much internal memory left as in the car, asks for what a phone asks for, packs
+a drive, takes the storage away while a drive is being packed, and prints the lowest point of each:
+
+```
+. $IDF_PATH/export.sh
+QEMU=/path/to/qemu-system-xtensa tools/memory-rig/run.sh
+```
+
+It needs an emulator with PSRAM for this chip: `esp-develop-9.2.2-20260417` or newer from
+[Espressif's releases](https://github.com/espressif/qemu/releases) (the one ESP-IDF 5.5.1 installs is older).
+Run it after changing `cn_mem`, `profiles.c`, `rest.c`, `pack.c` or anything that parses JSON. Plain `malloc`
+in `canary_core` and `main` means the external memory (`cn_mem.h` is put in front of every file there); what has
+to be internal asks for it with `heap_caps_malloc`.
+
 ## The web page
 
 `firmware/web` is plain HTML, CSS and JavaScript with no build step and no dependencies. The
@@ -192,10 +210,12 @@ firmware/main/ble.c        Bluetooth: up to three phones, their pieces in and ou
 firmware/main/update.c     firmware updates, from GitHub or a phone
 firmware/main/net.c        Wi-Fi: known networks, own access point, captive portal, mDNS, network time
 firmware/main/web.c        the HTTP server, firmware update
+firmware/main/rest.c       brings the other tasks to a stop before the card is let go of
 firmware/main/crash.c      what a crash looked like, kept across the restart
 firmware/main/hal.c        voltage, light, clock, the board's other chips
 firmware/main/sdcard.c     the SD card
 firmware/main/board.h      pin maps
+firmware/components/cn_mem where CANary's own memory comes from: the external chip
 ```
 
 ## Keeping Glovebox in step

@@ -5,6 +5,8 @@ Items move up when someone needs them; [say so in an issue](https://github.com/a
 
 ## Shipped
 
+- **0.8.1** Out of the restart loop: CANary's own memory comes from the external chip, the profile list is made
+  at build time, no restart or sleep under a task that is using the card, recovery mode only after real crashes.
 - **0.8.0** Drives by themselves: the phone collects them over Bluetooth while they are recorded and delivers
   them itself, up to three phones at once, nothing to set up on CANary; every request numbered and every
   transfer resumed after a drop; debug mode, crash reports and a hardware watchdog that restarts a hung device.
