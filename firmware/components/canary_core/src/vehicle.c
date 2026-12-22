@@ -497,6 +497,30 @@ static void elm_tap(void *ctx, const char *cmd, const char *reply, int ms)
     cn_trace(e, "elm", "%s = %s, %d ms", cmd, one, ms);
 }
 
+void cn_engine_now(cn_engine *e, cn_now *out)
+{
+    memset(out, 0, sizeof(*out));
+    lock(e);
+    int64_t now = now_ms(e);
+    const cn_signal *r = e->rpm_sig >= 0 ? &e->profile->signals[e->rpm_sig] : NULL;
+    out->state = e->vs;
+    out->driving = e->trip.active;
+    out->rpm = r && r->valid && now - r->t_ms < cn_hold_ms(e, CN_RATE_FAST) ? r->value : NAN;
+    out->odo_km = e->last_odo_km;
+    out->odo_wall = e->last_odo_wall;
+    out->has_odo = e->odo_sig >= 0 && cn_signal_available(e, e->odo_sig) && e->profile->signals[e->odo_sig].active >= 0;
+    out->vbat = e->vbat;
+    out->distance_km = e->trip.active ? e->trip.distance_km : 0;
+    unlock(e);
+}
+
+void cn_engine_want_odometer(cn_engine *e)
+{
+    lock(e);
+    e->slow.odo_now = true;
+    unlock(e);
+}
+
 void cn_engine_wake(cn_engine *e)
 {
     lock(e);
@@ -526,6 +550,12 @@ cn_engine *cn_engine_create(const cn_platform *pf, cn_profile_loader loader, voi
     e->rpm_sig = e->speed_sig = e->odo_sig = e->fuel_rate_sig = e->fuel_level_sig = e->mil_sig = -1;
     e->last_ui_ms = -1000000;
     e->slow.group = -1;
+    if (e->pf.elm) {
+        char *v = pf->kv_load ? pf->kv_load(pf->ctx, "elm_proto") : NULL;
+        e->slow.saved_proto = v ? atoi(v) : 0;
+        if (e->slow.saved_proto >= CN_ELM_J1850_PWM && e->slow.saved_proto <= CN_ELM_CAN29_250) e->pf.elm->proto = e->slow.saved_proto;
+        free(v);
+    }
     if (e->pf.elm && !e->pf.elm->tap) {
         e->pf.elm->tap = elm_tap;
         e->pf.elm->tap_ctx = e;
@@ -717,6 +747,27 @@ void cn_slow_holds(cn_engine *e)
     memcpy(e->slow.hold_ms, h, sizeof(e->slow.hold_ms));
 }
 
+/* "dongle": what the car is read through, when that is not a CAN controller of our own. */
+void cn_json_dongle(cn_engine *e, cn_jw *w)
+{
+    const cn_elm *d = e->pf.elm;
+    if (!d) return;
+    cn_jw_key(w, "dongle");
+    cn_jw_obj(w);
+    cn_jw_kstr(w, "id", d->id);
+    cn_jw_kbool(w, "ready", d->started);
+    cn_jw_kint(w, "protocol", d->proto);
+    cn_jw_kstr(w, "protocol_name", cn_elm_proto_name(d->proto));
+    cn_jw_knum(w, "ms", d->paced ? d->ms : NAN, 0);
+    cn_jw_kint(w, "requests", d->requests);
+    cn_jw_kint(w, "no_data", d->no_data);
+    cn_jw_kint(w, "errors", d->errors);
+    cn_jw_kint(w, "timeouts", d->timeouts);
+    cn_jw_kint(w, "combined", e->slow.batches);
+    cn_jw_kint(w, "too_slow", e->slow.skewed);
+    cn_jw_end_obj(w);
+}
+
 int cn_dtc_severity(const cn_engine *e)
 {
     int sev = CN_SEV_OK;
@@ -893,6 +944,12 @@ static bool detect(cn_engine *e)
         if (proto <= 0) return false;
         int rate = cn_elm_bitrate(proto);
         if (try_protocol(e, rate ? rate : 500000, cn_elm_is_29bit(proto)) != 1) return false;
+        if (proto != e->slow.saved_proto && e->pf.kv_save) { /* next time it need not search, which takes up to 20 seconds */
+            char v[16];
+            snprintf(v, sizeof(v), "%d", proto);
+            e->pf.kv_save(e->pf.ctx, "elm_proto", v);
+            e->slow.saved_proto = proto;
+        }
         cn_log(e, 'i', "Found through the dongle: %s", cn_elm_proto_name(proto));
         return true;
     }

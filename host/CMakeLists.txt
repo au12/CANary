@@ -29,6 +29,11 @@ add_executable(canary-sim sim/main.c sim/http_server.c sim/link_server.c)
 target_compile_options(canary-sim PRIVATE -Wall -Wextra -Wno-unused-parameter)
 target_link_libraries(canary-sim PRIVATE canary_sim)
 
+# The simulated car behind a simulated OBD dongle on a TCP port, for the phone apps.
+add_executable(canary-elm sim/elmd.c)
+target_compile_options(canary-elm PRIVATE -Wall -Wextra -Wno-unused-parameter)
+target_link_libraries(canary-elm PRIVATE canary_sim)
+
 # Runs a profile's checks over a recorded drive: canary-replay LOG.cnl [--profile ID] [--alias NEW=OLD]...
 add_executable(canary-replay sim/replay.c)
 target_compile_options(canary-replay PRIVATE -Wall -Wextra -Wno-unused-parameter)

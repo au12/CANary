@@ -110,6 +110,7 @@ static void status_json(cn_engine *e, cn_jw *wp, bool redact)
     cn_jw_kint(&w, "bus_err", e->bus_err);
     cn_jw_end_obj(&w);
 
+    cn_json_dongle(e, &w);
     cn_jw_knum(&w, "battery_v", e->vbat, 2);
     cn_jw_knum(&w, "odometer_km", e->last_odo_km > 0 ? e->last_odo_km : NAN, 1);
     cn_jw_kint(&w, "odometer_time", e->last_odo_wall);

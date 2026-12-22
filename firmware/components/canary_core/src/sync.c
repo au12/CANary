@@ -166,6 +166,7 @@ char *cn_sync_checkin_json(cn_engine *e)
     cn_jw_kstr(&w, "name", e->cfg.device_name);
     cn_jw_kstr(&w, "fw", CN_FW_VERSION);
     cn_jw_kstr(&w, "board", e->board);
+    cn_json_dongle(e, &w);
     cn_jw_kstr(&w, "vin", e->vin);
     cn_jw_key(&w, "profile");
     cn_jw_obj(&w);

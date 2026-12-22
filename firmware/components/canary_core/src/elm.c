@@ -580,7 +580,7 @@ static int address(cn_elm *d, const cn_addr *a)
         v[0] = 0;
     if (strcmp(d->cea, v) != 0) {
         if (a->ea && d->no_cea) return CN_ERR_PROTO;
-        char cmd[12];
+        char cmd[32];
         snprintf(cmd, sizeof(cmd), "ATCEA%s", v);
         rc = set(d, cmd);
         if (rc < 0) return rc;

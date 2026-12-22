@@ -941,6 +941,7 @@ typedef struct cn_engine {
         int64_t started, t0;     /* when it was begun, and its first reading */
         int nvals;
         bool news;               /* readings came in since the calculated ones were last worked out */
+        int saved_proto;         /* the bus the car was found on last, as kept */
         bool odo_now;            /* the odometer is wanted before anything else */
         struct { int16_t sig; double v; } vals[48];
         uint32_t last_tx; int run; /* the unit asked last, and how many times in a row */
@@ -980,6 +981,7 @@ static inline bool cn_adapter(const cn_engine *e) { return e->pf.elm || e->pf.re
 /* How long a reading of this rate counts after it was read, in ms; 0 = for good. */
 int cn_hold_ms(const cn_engine *e, int rate);
 
+void cn_json_dongle(cn_engine *e, cn_jw *w);
 int cn_dtc_severity(const cn_engine *e);
 void cn_json_findings(cn_engine *e, cn_jw *w); /* monitors with a result */
 void cn_json_dtcs(cn_engine *e, cn_jw *w);
@@ -998,6 +1000,19 @@ void cn_engine_save_config(cn_engine *e);
 void cn_vehicle_step(cn_engine *e);
 /* The app knows the car is awake (its Bluetooth came up, the dongle just connected): look for it now. */
 void cn_engine_wake(cn_engine *e);
+/* The drive is about to end: the odometer before anything else (through a dongle). */
+void cn_engine_want_odometer(cn_engine *e);
+/* What the app that hosts the engine wants to know every few seconds, without reading JSON for it. */
+typedef struct {
+    int state;          /* CN_VS_* */
+    bool driving;       /* a drive is being recorded */
+    double rpm;         /* NaN when not known right now */
+    double odo_km;      /* the last reading, 0 = none yet */
+    int64_t odo_wall;   /* when it was taken (unix time) */
+    bool has_odo;       /* this car's odometer can be read */
+    double vbat, distance_km;
+} cn_now;
+void cn_engine_now(cn_engine *e, cn_now *out);
 /* Sets the hold times for the pace the dongle has shown so far. At the start of each drive, before its header. */
 void cn_slow_holds(cn_engine *e);
 /* Server side: call every second or so from another task. */

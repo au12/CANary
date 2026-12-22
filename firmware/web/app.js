@@ -718,7 +718,7 @@ const Live = {
         (groups[g] = groups[g] || []).push(s);
       });
       const row = s => `<div class="sig${s.available ? '' : ' na'}" data-id="${esc(s.id)}">
-          <div class="name">${esc(s.name)}<span>${s.available ? esc(s.source) + (s.verified ? ' · confirmed on a real car' : '') : 'Not reported by this car'}</span></div>
+          <div class="name">${esc(s.name)}<span>${s.available ? esc(s.source) + (s.verified ? ' · confirmed on a real car' : '') : s.extended && S.st && S.st.dongle ? 'Needs a CANary device: an OBD dongle has no time for it' : 'Not reported by this car'}</span></div>
           <svg class="spark" viewBox="0 0 150 34" preserveAspectRatio="none" aria-hidden="true"><path class="fillp"/><path class="ln"/></svg>
           <div class="val"></div><button class="what-btn" data-explain="${esc(s.id)}" aria-label="What does ${esc(s.name)} mean?" title="What does this mean?">?</button></div>`;
       order.concat('other').forEach(g => {
@@ -1973,7 +1973,7 @@ const Pages = {
   about: {
     html() {
       return `${subHead('About this CANary')}<div class="sheet set-card" id="pgAbout"><div class="set-row"><span class="muted">Loading</span></div></div>
-        <div class="sheet set-card"><div class="set-row"><span class="nr-text"><b>Restart CANary</b><span>Takes about ten seconds; a drive being recorded is closed first.</span></span><button class="btn small" type="button" data-act="reboot">Restart</button></div></div>
+        ${ON_PHONE ? '' : `<div class="sheet set-card"><div class="set-row"><span class="nr-text"><b>Restart CANary</b><span>Takes about ten seconds; a drive being recorded is closed first.</span></span><button class="btn small" type="button" data-act="reboot">Restart</button></div></div>`}
         <p class="set-foot">CANary is free software (GPL-3.0). <a href="https://github.com/au12/CANary" data-outside>Source, documentation and issues on GitHub</a>.</p>`;
     },
     after() { Pages.about.tick(); },
@@ -1982,13 +1982,16 @@ const Pages = {
       let d = {};
       try { d = await api('/api/system'); } catch (e) { /* older firmware over Bluetooth */ }
       setHTML($('#pgAbout'), [
-        infoRow('Firmware', st ? st.device.fw : ''), infoRow('Hardware', st ? st.device.board : ''), infoRow('Device', st ? st.device.id : ''),
+        infoRow(ON_PHONE ? 'Engine' : 'Firmware', st ? st.device.fw : ''), infoRow('Hardware', st ? st.device.board : ''), infoRow('Device', st ? st.device.id : ''),
         infoRow('Running for', st ? dur(st.device.uptime_s) : ''),
         infoRow('Clock', st && st.device.time_set ? new Date(st.device.time * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'Not set yet; Glovebox, the phone or this browser sets it'),
         d.reset_reason ? infoRow('Started by', d.reset_reason) : '', d.partition ? infoRow('Running from', d.partition) : '',
         d.heap_free != null ? infoRow('Free memory', `${bytes(d.heap_free)} (lowest ${bytes(d.heap_min)})`) : '',
         d.psram_free != null ? infoRow('Free extended memory', bytes(d.psram_free)) : '',
         d.obd_chip != null ? infoRow('Interpreter chip', d.obd_chip || 'not detected') : '', d.sd_card != null ? infoRow('SD card', d.sd_card || 'none') : '',
+        st && st.dongle ? infoRow('OBD dongle', st.dongle.id || 'not connected yet') : '',
+        st && st.dongle && st.dongle.protocol ? infoRow('The car’s network', st.dongle.protocol_name) : '',
+        st && st.dongle && st.dongle.ms ? infoRow('One request takes', `${st.dongle.ms} ms${st.dongle.combined ? ', several readings in each' : ''}`) : '',
         st ? infoRow('Traffic on the car’s network', `${st.vehicle.bus_tx} sent, ${st.vehicle.bus_rx} received, ${st.vehicle.bus_err} errors`) : '',
         d.build ? infoRow('Build', d.build) : '',
       ].join(''));
