@@ -172,7 +172,7 @@ the rest):
   "drives": [
     { "id": "20261221T170609Z-7313", "start": 1797872769, "duration_s": 1510, "distance_km": 19.4, "raw": 1911204,
       "state": "ready", "enc": "cnz", "size": 181151, "final": true, "crc": "5c1b07aa", "rawcrc": "90ab44d1",
-      "held_by": "SM-S928U 3f2", "held_at": 1798000000 } ],
+      "held_by": "Pixel 9 3f2", "held_at": 1798000000 } ],
   "more": 0 }
 ```
 
@@ -187,7 +187,7 @@ the rest):
 | Request | Does |
 | --- | --- |
 | `GET /api/outbox/file?id=…&from=N&max=M` | A piece of a drive, at most 32 KB, as bytes. The content type says more: `application/octet-stream; enc=cnz; final=1; total=181151`. A drive that is still growing can be read up to where it is. `by=<name>` says who copies it, so another phone takes a different one. |
-| `POST /api/outbox/ack` | `{"by": "SM-S928U 3f2", "drives": [{"id": "…", "state": "held"}]}`. `held`: this phone has all of it. `delivered`: Glovebox has it, and CANary may let go of it. |
+| `POST /api/outbox/ack` | `{"by": "Pixel 9 3f2", "drives": [{"id": "…", "state": "held"}]}`. `held`: this phone has all of it. `delivered`: Glovebox has it, and CANary may let go of it. |
 | `GET /api/checkin` | The check-in as CANary would send it to Glovebox |
 | `GET /api/trace?from=N&max=M` | Debug mode's record from memory, from byte `N` on. The first line is `# from=… next=… total=… boot=… now=+ms wall=… on=1`; ask again with `from` set to `next`. The others are `+<ms since the start> <category> <what happened>`. |
 

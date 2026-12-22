@@ -76,7 +76,7 @@ resources" and has to be sent again.
 Until a phone has signed in, everything but `P` is answered with `p no …`.
 
 Right after signing in, the phone says hello: `POST /api/link/hello` with
-`{"phone":"SM-S928U 3f2","app":"0.12.0","os":"android","courier":true}`. The reply says what the device
+`{"phone":"Pixel 9 3f2","app":"0.12.0","os":"android","courier":true}`. The reply says what the device
 can do: `{"ok":true,"v":2,"features":["ids","courier","events","trace"],"device":"canary-51m0a7","name":"CANary","fw":"0.8.0","boot":12,"uptime_s":340,"mtu":247,"debug":false}`.
 A device from before 0.8.0 answers `404`, and the phone then works the old way, below. `phone` is what
 CANary calls the phone in its lists (23 characters at most); it should be different for every phone.
