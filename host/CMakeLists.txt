@@ -25,7 +25,7 @@ target_include_directories(canary_sim PUBLIC sim)
 target_compile_options(canary_sim PRIVATE -Wall -Wextra -Wno-unused-parameter)
 target_link_libraries(canary_sim PUBLIC canary_core pthread)
 
-add_executable(canary-sim sim/main.c sim/http_server.c)
+add_executable(canary-sim sim/main.c sim/http_server.c sim/link_server.c)
 target_compile_options(canary-sim PRIVATE -Wall -Wextra -Wno-unused-parameter)
 target_link_libraries(canary-sim PRIVATE canary_sim)
 

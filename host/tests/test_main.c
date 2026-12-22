@@ -1127,7 +1127,7 @@ static void test_link(void)
     CHECK(ph.kind == 'a' && !strncmp((char *)ph.buf + 5, "200\napplication/json\n\n{", 23));
 
     /* a second connection signs in with the key the phone was given */
-    cn_link_disconnected(&l);
+    cn_link_disconnected(&l, 0);
     cn_link_connected(&l, 185);
     phone_send(&l, 'P', "key abcdefabcdefabcdef12", 24);
     CHECK(l.authed);
@@ -1192,7 +1192,7 @@ static void test_link(void)
     CHECK(!l.authed && strstr((char *)ph.buf + 5, "bad key"));
     phone_send(&l, 'P', "setup\nfirstphonefirstphone1", 27);
     CHECK(l.authed && cn_link_phone_count(r.e) == 1);
-    cn_link_disconnected(&l);
+    cn_link_disconnected(&l, 0);
     cn_link_connected(&l, 185);
     phone_send(&l, 'P', "setup\nsecondphonesecondph2", 27);
     CHECK(!l.authed && strstr((char *)ph.buf + 5, "already paired") && strstr((char *)ph.buf + 5, "code"));
@@ -1205,12 +1205,17 @@ static void test_link(void)
         CHECK(cn_api_handle(r.e, &q, &a) && a.status == 200 && strstr(a.body.p, "\"open_setup\":false"));
         cn_buf_free(&a.body);
     }
+    /* phones forgotten on purpose: no pairing without the code until the next start */
     cn_link_forget_phones(r.e);
-    cn_link_disconnected(&l);
-    rig_run(&r, 16 * 60, false); /* past the window */
+    cn_link_disconnected(&l, 0);
     cn_link_connected(&l, 185);
     phone_send(&l, 'P', "setup\nlatephonelatephone3", 26);
-    CHECK(!l.authed && strstr((char *)ph.buf + 5, "15 minutes") && cn_link_phone_count(r.e) == 0);
+    CHECK(!l.authed && strstr((char *)ph.buf + 5, "just forgotten") && cn_link_phone_count(r.e) == 0);
+    /* but no time limit otherwise: an owner who opens the app an hour into a drive pairs just the same */
+    r.e->phones_forgotten = false;
+    rig_run(&r, 65 * 60, false);
+    phone_send(&l, 'P', "setup\nlatephonelatephone3", 26);
+    CHECK(l.authed && cn_link_phone_count(r.e) == 1);
     rig_stop(&r);
     cn_link_free(&l);
 
@@ -1238,6 +1243,288 @@ static void test_link(void)
     memset(&resp, 0, sizeof resp);
     CHECK(!cn_api_handle(r.e, &fromapp, &resp) || resp.status == 404);
     cn_buf_free(&resp.body);
+    rig_stop(&r);
+}
+
+/* ───────────── a phone collects the drives (outbox.c, protocol 2) ───────────── */
+
+static int g_qid;
+static bool logged(cn_engine *e, const char *text);
+
+/* One numbered request from the fake phone; its reply's status, with the body in *body. */
+static int ask(cn_link *l, fake_phone *ph, const char *method, const char *path, const char *query, const char *payload, const char **body, size_t *len)
+{
+    char req[3000];
+    int n = snprintf(req, sizeof(req), "%d\n%s\n%s\n%s\n\n%s", ++g_qid, method, path, query ? query : "", payload ? payload : "");
+    ph->kind = 0;
+    phone_send(l, 'Q', req, (size_t)n);
+    if (ph->kind != 'q') return -1;
+    char *p = (char *)ph->buf + 5;
+    if (atoi(p) != g_qid) return -2;
+    p = strchr(p, '\n') + 1;
+    int status = atoi(p);
+    p = strstr(p, "\n\n") + 2;
+    if (body) *body = p;
+    if (len) *len = ph->want + 5 - (size_t)(p - (char *)ph->buf);
+    return status;
+}
+
+static cJSON *outbox(cn_link *l, fake_phone *ph)
+{
+    const char *b = NULL;
+    return ask(l, ph, "GET", "/api/outbox", NULL, NULL, &b, NULL) == 200 ? cJSON_Parse(b) : NULL;
+}
+
+static const char *str_of(const cJSON *o, const char *k)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, k);
+    return cJSON_IsString(v) ? v->valuestring : "";
+}
+
+static long num_of(const cJSON *o, const char *k)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, k);
+    return cJSON_IsNumber(v) ? (long)v->valuedouble : -1;
+}
+
+/* Fetches from where *got stands to the drive's size, the way the app does. */
+static bool fetch_drive(cn_link *l, fake_phone *ph, const char *id, long size, cn_buf *got)
+{
+    while ((long)got->len < size) {
+        char q[120];
+        snprintf(q, sizeof(q), "id=%s&from=%zu&max=16384", id, got->len);
+        const char *b;
+        size_t n = 0;
+        if (ask(l, ph, "GET", "/api/outbox/file", q, NULL, &b, &n) != 200 || n == 0) return false;
+        cn_buf_put(got, b, n);
+    }
+    return true;
+}
+
+static void test_collecting(void)
+{
+    g_test = "a phone collects the drives";
+    static fake_phone ph;
+    memset(&ph, 0, sizeof(ph));
+    rig r;
+    simcar_cfg cfg = {.stored_dtcs = ""};
+    rig_start(&r, "collect", &cfg, 14, false); /* nothing about a server is set up on the device */
+    cn_link l;
+    cn_link_init(&l, r.e, phone_rx, &ph);
+    ph.l = &l;
+    cn_link_connected(&l, 247);
+    phone_send(&l, 'P', "setup\nphonekeyphonekey01", 25);
+    CHECK(l.authed && !l.v2 && cn_link_can_relay(&l));
+    const char *b = NULL;
+    size_t n = 0;
+    CHECK(ask(&l, &ph, "POST", "/api/link/hello", NULL, "{\"phone\":\"Pixel\",\"app\":\"0.12.0\",\"os\":\"android\",\"courier\":true}", &b, &n) == 200);
+    CHECK(strstr(b, "\"courier\"") && strstr(b, "\"v\":2") && l.v2 && l.courier && r.e->outbox.phones == 1 && r.e->outbox.wanted);
+    CHECK(!cn_link_can_relay(&l)); /* a phone that collects makes no uploads for the device */
+
+    /* while driving: the recording is on offer as it grows, and the phone is told when there is more */
+    ph.kind = 0;
+    cn_link_poll(&l);
+    CHECK(ph.kind == 'E' && strstr((char *)ph.buf + 5, "\"ev\":\"changed\""));
+    ph.kind = 0;
+    cn_link_poll(&l);
+    CHECK(ph.kind == 0); /* once */
+    int64_t ui = r.e->last_ui_ms;
+    rig_run(&r, 8 * 60, false);
+    cJSON *o = outbox(&l, &ph), *d = cJSON_GetArrayItem(cJSON_GetObjectItem(o, "drives"), 0);
+    CHECK(d && !strcmp(str_of(d, "state"), "recording") && num_of(d, "size") > 4000 && cJSON_IsFalse(cJSON_GetObjectItem(d, "final")));
+    CHECK(cJSON_IsTrue(cJSON_GetObjectItem(o, "driving")) && !strcmp(str_of(o, "vin"), r.e->vin));
+    char id[40];
+    cn_strlcpy(id, str_of(d, "id"), sizeof(id));
+    cn_buf got;
+    cn_buf_init(&got);
+    CHECK(fetch_drive(&l, &ph, id, num_of(d, "size"), &got));
+    long early = (long)got.len;
+    cJSON_Delete(o);
+    CHECK(r.e->last_ui_ms == ui); /* none of this is someone looking at the page */
+    cn_link_poll(&l);
+
+    /* the drive ends: the rest is there within a moment, and all of it adds up */
+    ph.kind = 0;
+    for (double t = 9 * 60; r.e->ntrips < 1 && t < 40 * 60; t += 5) rig_run(&r, t, false);
+    rig_run(&r, r.h->vt_ms / 1000.0 + 4, false);
+    cn_link_poll(&l);
+    CHECK(ph.kind == 'E');
+    o = outbox(&l, &ph);
+    d = cJSON_GetArrayItem(cJSON_GetObjectItem(o, "drives"), 0);
+    CHECK(d && !strcmp(str_of(d, "id"), id) && !strcmp(str_of(d, "state"), "ready") && cJSON_IsTrue(cJSON_GetObjectItem(d, "final")));
+    CHECK(num_of(d, "size") > early && fetch_drive(&l, &ph, id, num_of(d, "size"), &got));
+    CHECK(strtoul(str_of(d, "crc"), NULL, 16) == cn_crc32(0, got.p, got.len));
+    char *raw = cn_trip_path(r.e, id, "cnl");
+    size_t rawlen = 0;
+    char *rawb = cn_read_file(raw, &rawlen);
+    CHECK(rawb && num_of(d, "raw") == (long)rawlen && strtoul(str_of(d, "rawcrc"), NULL, 16) == cn_crc32(0, rawb, rawlen));
+    free(rawb);
+    free(raw);
+    /* the same bytes as packing it in one go */
+    {
+        char *path = cn_trip_path(r.e, id, "cnl");
+        CHECK(cn_pack_recording(path, "/tmp/canary-pack-test-whole.cnz", NULL, NULL, NULL, NULL));
+        size_t wl = 0;
+        char *w = cn_read_file("/tmp/canary-pack-test-whole.cnz", &wl);
+        CHECK(w && wl == got.len && !memcmp(w, got.p, wl));
+        free(w);
+        free(path);
+        remove("/tmp/canary-pack-test-whole.cnz");
+    }
+    cJSON_Delete(o);
+    cn_buf_free(&got);
+
+    /* the phone has it: still kept here, no longer waiting, also after a restart */
+    char ackj[160];
+    CHECK(cn_outbox_waiting(r.e) == 1);
+    snprintf(ackj, sizeof(ackj), "{\"by\":\"Pixel\",\"drives\":[{\"id\":\"%s\",\"state\":\"held\"},{\"id\":\"nope\",\"state\":\"held\"}]}", id);
+    CHECK(ask(&l, &ph, "POST", "/api/outbox/ack", NULL, ackj, &b, &n) == 200 && strstr(b, "\"waiting\":0"));
+    cn_trips_scan(r.e);
+    CHECK(r.e->ntrips == 1 && r.e->trips[0].held_at > 0 && !strcmp(r.e->trips[0].held_by, "Pixel") && cn_outbox_waiting(r.e) == 0);
+    cn_outbox_step(r.e); /* finds the packed copy from before */
+    o = outbox(&l, &ph);
+    d = cJSON_GetArrayItem(cJSON_GetObjectItem(o, "drives"), 0);
+    CHECK(d && !strcmp(str_of(d, "held_by"), "Pixel") && !strcmp(str_of(d, "state"), "ready")); /* and offered: another phone may take it */
+    cJSON_Delete(o);
+    /* a phone that never delivered: offered as waiting again after a week */
+    r.e->trips[0].held_at -= 8 * 86400;
+    CHECK(cn_outbox_waiting(r.e) == 1);
+    /* delivered: done with it */
+    snprintf(ackj, sizeof(ackj), "{\"by\":\"Pixel\",\"drives\":[{\"id\":\"%s\",\"state\":\"delivered\"}]}", id);
+    CHECK(ask(&l, &ph, "POST", "/api/outbox/ack", NULL, ackj, &b, &n) == 200 && r.e->trips[0].uploaded_at > 0);
+    o = outbox(&l, &ph);
+    CHECK(cJSON_GetArraySize(cJSON_GetObjectItem(o, "drives")) == 0);
+    cJSON_Delete(o);
+    CHECK(ask(&l, &ph, "POST", "/api/outbox/ack", NULL, "{}", &b, &n) == 400);
+    CHECK(ask(&l, &ph, "GET", "/api/outbox/file", "id=nope", NULL, &b, &n) == 404);
+    CHECK(ask(&l, &ph, "GET", "/api/checkin", NULL, NULL, &b, &n) == 200 && strstr(b, "\"odometer_km\"") && strstr(b, "\"device\":\"canary-test01\""));
+    CHECK(ask(&l, &ph, "GET", "/api/link", NULL, NULL, &b, &n) == 200 && strstr(b, "\"phone\":\"Pixel\"") && strstr(b, "\"stage\":3"));
+
+    /* a drive nobody has yet keeps the device awake while a phone is collecting, but not for ever */
+    r.e->trips[0].uploaded_at = 0;
+    r.e->trips[0].held_at = 0;
+    rig_run(&r, r.h->vt_ms / 1000.0 + 60, false);
+    r.e->vs = CN_VS_OFF;
+    char why[48];
+    int64_t vt = r.h->vt_ms;
+    r.e->off_since_ms = vt - 400 * 1000;
+    r.e->last_ui_ms = -1000000;
+    r.e->vbat = 12.5f;
+    CHECK(!cn_power_can_sleep(r.e, why, sizeof(why)) && strstr(why, "phone is collecting"));
+    r.e->off_since_ms = vt - 25 * 60 * 1000;
+    CHECK(cn_power_can_sleep(r.e, why, sizeof(why)));
+    cn_link_disconnected(&l, 0x08);
+    CHECK(r.e->outbox.phones == 0 && r.e->link.connects == 1 && r.e->link.s[0].reason == 0x08);
+    rig_stop(&r);
+    cn_link_free(&l);
+
+    g_test = "old apps and old firmware's notes";
+    rig_start(&r, "collect-old", &cfg, 14, true);
+    r.gb.packs = false;
+    cn_link_init(&l, r.e, phone_rx, &ph);
+    ph.l = &l;
+    cn_link_connected(&l, 185);
+    phone_send(&l, 'P', "setup\nphonekeyphonekey01", 25);
+    CHECK(l.authed && cn_link_can_relay(&l)); /* an app that says no hello still makes the uploads */
+    ph.kind = 0;
+    cn_link_poll(&l);
+    CHECK(ph.kind == 0); /* and hears nothing it would not understand */
+    phone_send(&l, 'Q', "junk\nGET\n/api/status\n\n\n", 24); /* no number: not answered */
+    CHECK(ph.kind == 0);
+    for (double t = 9 * 60; r.e->ntrips < 1 && t < 40 * 60; t += 5) rig_run(&r, t, false);
+    CHECK(r.e->ntrips == 1 && !r.e->outbox.wanted && !cn_outbox_packed(r.e, r.e->trips[0].id, NULL)); /* nobody to pack for */
+    /* a packed copy made by firmware 0.7, whose note has only the recording's own figures */
+    {
+        char *src = cn_trip_path(r.e, r.e->trips[0].id, "cnl"), *z = cn_trip_path(r.e, r.e->trips[0].id, "cnz"), *note = cn_trip_path(r.e, r.e->trips[0].id, "cns");
+        uint32_t crc = 0;
+        long size = 0;
+        CHECK(cn_pack_recording(src, z, &crc, &size, NULL, NULL));
+        char line[40];
+        int k = snprintf(line, sizeof(line), "%ld %08lx\n", size, (unsigned long)crc);
+        cn_write_file(note, line, (size_t)k);
+        cn_trip_info ti;
+        size_t zl = 0;
+        char *zb = cn_read_file(z, &zl);
+        CHECK(cn_outbox_packed(r.e, r.e->trips[0].id, &ti) && ti.z_size == zl && ti.z_crc == cn_crc32(0, zb, zl) && ti.raw_crc == crc);
+        free(zb);
+        free(src);
+        free(z);
+        free(note);
+    }
+    rig_stop(&r);
+    cn_link_free(&l);
+}
+
+static void test_trace(void)
+{
+    g_test = "detailed logging";
+    rig r;
+    rig_start(&r, "trace", NULL, 12, true);
+    cn_api_resp a;
+    cn_api_req q = {.method = "GET", .path = "/api/trace"};
+    CHECK(!r.e->trace.on && !r.e->trace.ring); /* off: nothing allocated */
+    cn_trace(r.e, "test", "nobody hears this");
+    memset(&a, 0, sizeof a);
+    CHECK(cn_api_handle(r.e, &q, &a) && a.status == 200 && strstr(a.body.p, "on=0"));
+    cn_buf_free(&a.body);
+    rig_run(&r, 60, false);
+    char post[200];
+    int64_t until = r.h->pf.wall_s(r.h) + 600;
+    snprintf(post, sizeof(post), "{\"debug\":{\"on\":true,\"until\":%lld},\"wifi\":{\"networks\":[{\"ssid\":\"MyHomeNet\",\"pass\":\"hunter22\"}]}}", (long long)until);
+    cn_api_req sw = {.method = "POST", .path = "/api/config", .body = post, .body_len = strlen(post)};
+    memset(&a, 0, sizeof a);
+    CHECK(cn_api_handle(r.e, &sw, &a) && a.status == 200 && r.e->trace.on);
+    cn_buf_free(&a.body);
+    cn_trace(r.e, "test", "joined %s with vin %s\nline two", "MyHomeNet", r.e->vin);
+    rig_run(&r, 200, true);
+    memset(&a, 0, sizeof a);
+    CHECK(cn_api_handle(r.e, &q, &a) && a.status == 200 && strstr(a.body.p, "# canary-trace boot="));
+    CHECK(strstr(a.body.p, "joined [network]") && !strstr(a.body.p, "MyHomeNet") && !strstr(a.body.p, r.e->vin) && strstr(a.body.p, "with vin") && strstr(a.body.p, " line two"));
+    CHECK(strstr(a.body.p, " log i Settings saved") || strstr(a.body.p, " log "));
+    unsigned long long from = 0, next = 0, total = 0;
+    CHECK(sscanf(a.body.p, "# from=%llu next=%llu total=%llu", &from, &next, &total) == 3 && from == 0 && next > 0 && next <= total);
+    cn_buf_free(&a.body);
+    /* the next request goes on from there, and never starts or ends in the middle of a line */
+    char qs[60];
+    int whole = 1;
+    unsigned long long at = 0;
+    for (int i = 0; i < 200 && at < total; i++) {
+        snprintf(qs, sizeof(qs), "from=%llu&max=1024", at);
+        cn_api_req q2 = {.method = "GET", .path = "/api/trace", .query = qs};
+        memset(&a, 0, sizeof a);
+        cn_api_handle(r.e, &q2, &a);
+        sscanf(a.body.p, "# from=%llu next=%llu", &from, &next);
+        char *body = strchr(a.body.p, '\n') + 1;
+        if (from != at || (*body && *body != '+' && *body != '#') || (a.body.len && a.body.p[a.body.len - 1] != '\n')) whole = 0;
+        cn_buf_free(&a.body);
+        if (next <= at) break;
+        at = next;
+    }
+    CHECK(whole && at >= total);
+    /* on storage, and in the support bundle */
+    cn_trace_save(r.e, true);
+    char path[200];
+    snprintf(path, sizeof(path), "%s/trace.log", r.h->pf.data_dir(r.h));
+    CHECK(access(path, F_OK) == 0);
+    cn_api_req sb = {.method = "GET", .path = "/api/support/bundle"};
+    memset(&a, 0, sizeof a);
+    CHECK(cn_api_handle(r.e, &sb, &a) && a.status == 200);
+    cJSON *j = cJSON_Parse(a.body.p);
+    CHECK(j && cJSON_GetArraySize(cJSON_GetObjectItem(j, "trace")) >= 3 && cJSON_GetObjectItem(cJSON_GetObjectItem(j, "debug"), "phone_link"));
+    CHECK(!strstr(a.body.p, "MyHomeNet") && !strstr(a.body.p, "hunter22"));
+    cJSON_Delete(j);
+    cn_buf_free(&a.body);
+    /* the ring comes round without losing its place, and it switches itself off when its time is up */
+    for (int i = 0; i < 9000; i++) cn_trace(r.e, "fill", "line %d of many, long enough to go round the ring a few times over", i);
+    snprintf(qs, sizeof(qs), "from=10&max=2000");
+    cn_api_req q3 = {.method = "GET", .path = "/api/trace", .query = qs};
+    memset(&a, 0, sizeof a);
+    cn_api_handle(r.e, &q3, &a);
+    char *body = strchr(a.body.p, '\n') + 1;
+    CHECK(!strncmp(body, "+", 1) && strstr(body, "fill line"));
+    cn_buf_free(&a.body);
+    rig_run(&r, 60 + 700, false);
+    CHECK(!r.e->trace.on && !r.e->cfg.debug && logged(r.e, "Detailed logging switched itself off"));
     rig_stop(&r);
 }
 
@@ -2075,7 +2362,7 @@ static void test_updates(void)
 int main(void)
 {
     static void (*const tests[])(void) = {test_util, test_bits_and_dtcs, test_expr, test_profiles, test_monitor_math,
-                                          test_healthy_drive, test_faulty_drive, test_generic_car, test_bmw, test_extras, test_adapter_requests, test_link, test_clock_and_errors,
+                                          test_healthy_drive, test_faulty_drive, test_generic_car, test_bmw, test_extras, test_adapter_requests, test_link, test_collecting, test_trace, test_clock_and_errors,
                                           test_real_car_lessons, test_ea888_more, test_power_loss, test_vehicle_report,
                                           test_parts_and_support, test_updates};
     FILE *quiet = freopen("/dev/null", "w", stderr); /* engine log chatter */

@@ -160,6 +160,10 @@ static char *summary_json(cn_engine *e, const cn_trip_info *ti, const char *reas
     cn_jw_kint(&w, "uploaded_bytes", (long long)ti->uploaded_bytes);
     cn_jw_kint(&w, "uploaded_at", ti->uploaded_at);
     cn_jw_kbool(&w, "raw_deleted", ti->raw_deleted);
+    if (ti->held_at) {
+        cn_jw_kint(&w, "held_at", ti->held_at);
+        cn_jw_kstr(&w, "held_by", ti->held_by);
+    }
     cn_jw_end_obj(&w);
     return cn_buf_take(&b);
 }
@@ -168,6 +172,7 @@ static char *summary_json(cn_engine *e, const cn_trip_info *ti, const char *reas
  * uploaded, never cleaned up), so it is removed from the card instead of filling it slowly. */
 static void forget_trip(cn_engine *e, const cn_trip_info *ti)
 {
+    if (!cn_outbox_release(e, ti->id)) return; /* open right now; the next start removes it */
     static const char *const exts[] = {"cnl", "json", "cnz", "cns"};
     for (int k = 0; k < 4; k++) {
         char *path = cn_trip_path(e, ti->id, exts[k]);
@@ -415,6 +420,7 @@ static void trip_end_locked(cn_engine *e, const char *reason)
         cn_log(e, 'i', "Trip ended (%s): %d min, %.1f km, %u samples", reason, ti.duration_s / 60, ti.distance_km,
                (unsigned)ti.samples);
         e->sync.force = true;
+        cn_outbox_changed(e);
     } else {
         cn_log(e, 'i', "Trip ended (%s) after %d s; too short to keep", reason, (int)dur);
     }
@@ -445,7 +451,9 @@ static bool load_sidecar(const char *path, cn_trip_info *ti)
     NUM("bytes", bytes, uint64_t);
     NUM("uploaded_bytes", uploaded_bytes, uint64_t);
     NUM("uploaded_at", uploaded_at, int64_t);
+    NUM("held_at", held_at, int64_t);
 #undef NUM
+    if (cJSON_IsString(v = cJSON_GetObjectItemCaseSensitive(d, "held_by"))) cn_strlcpy(ti->held_by, v->valuestring, sizeof(ti->held_by));
     ti->raw_deleted = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(d, "raw_deleted"));
     /* A start no clock could have given (firmware before 0.5 believed a real-time clock that had lost
        power: one said 2110) is the board clock's reading, not the time. Date it like any undated drive. */
@@ -607,6 +615,12 @@ static void patch_sidecar(cn_engine *e, const cn_trip_info *ti)
         cJSON_DeleteItemFromObjectCaseSensitive(d, "uploaded_bytes");
         cJSON_DeleteItemFromObjectCaseSensitive(d, "uploaded_at");
         cJSON_DeleteItemFromObjectCaseSensitive(d, "raw_deleted");
+        cJSON_DeleteItemFromObjectCaseSensitive(d, "held_at");
+        cJSON_DeleteItemFromObjectCaseSensitive(d, "held_by");
+        if (ti->held_at) {
+            cJSON_AddNumberToObject(d, "held_at", (double)ti->held_at);
+            cJSON_AddStringToObject(d, "held_by", ti->held_by);
+        }
         cJSON_AddNumberToObject(d, "uploaded_bytes", (double)ti->uploaded_bytes);
         cJSON_AddNumberToObject(d, "uploaded_at", (double)ti->uploaded_at);
         cJSON_AddBoolToObject(d, "raw_deleted", ti->raw_deleted);
@@ -638,6 +652,24 @@ int cn_trip_mark_uploaded(cn_engine *e, const char *trip_id, uint64_t bytes, boo
     return rc;
 }
 
+int cn_trip_mark_held(cn_engine *e, const char *trip_id, const char *by)
+{
+    int rc = -1;
+    tlock(e);
+    for (int i = 0; i < e->ntrips; i++) {
+        cn_trip_info *ti = &e->trips[i];
+        if (strcmp(ti->id, trip_id) != 0) continue;
+        int64_t wall = e->pf.wall_s(e->pf.ctx);
+        ti->held_at = wall > 0 ? wall : 1;
+        cn_strlcpy(ti->held_by, by, sizeof(ti->held_by));
+        patch_sidecar(e, ti);
+        rc = 0;
+        break;
+    }
+    tunlock(e);
+    return rc;
+}
+
 /* Raw logs are removed once the server has had them for retention_days.
  * If the card is nearly full, the oldest raw logs go first, uploaded ones before the rest.
  * In the device's own small storage (no card), uploaded raw logs go at once and a quarter is kept free. */
@@ -651,7 +683,7 @@ void cn_trips_retention(cn_engine *e)
     for (int i = 0; i < e->ntrips && wall > 0; i++) {
         cn_trip_info *ti = &e->trips[i];
         if (ti->raw_deleted || ti->uploaded_at <= 1) continue;
-        if (wall - ti->uploaded_at < keep_s) continue;
+        if (wall - ti->uploaded_at < keep_s || !cn_outbox_release(e, ti->id)) continue;
         remove_raw(e, ti->id);
         ti->raw_deleted = true;
         patch_sidecar(e, ti);
@@ -660,10 +692,12 @@ void cn_trips_retention(cn_engine *e)
     uint64_t total = 0, freeb = 0;
     if (e->pf.storage_info && e->pf.storage_info(e->pf.ctx, &total, &freeb) == 0 && total > 0) {
         uint64_t want = internal ? total / 4 : total / 20;
-        for (int pass = 0; pass < 2 && freeb < want; pass++) {
+        /* delivered drives first, then those a phone is carrying, then the rest */
+        for (int pass = 0; pass < 3 && freeb < want; pass++) {
             for (int i = e->ntrips - 1; i >= 0 && freeb < want; i--) {
                 cn_trip_info *ti = &e->trips[i];
-                if (ti->raw_deleted || (pass == 0 && !ti->uploaded_at)) continue;
+                if (ti->raw_deleted || (pass == 0 && !ti->uploaded_at) || (pass == 1 && !ti->held_at)) continue;
+                if (!cn_outbox_release(e, ti->id)) continue;
                 if (e->trip.active && !strcmp(ti->id, e->trip.id)) continue;
                 if (!strcmp(ti->id, e->sync.uploading)) continue; /* being sent right now */
                 remove_raw(e, ti->id);
@@ -671,7 +705,8 @@ void cn_trips_retention(cn_engine *e)
                 patch_sidecar(e, ti);
                 freeb += ti->bytes;
                 removed++;
-                if (pass == 1) cn_log(e, 'w', "Storage full: removed trip %s before it was uploaded", ti->id);
+                if (pass == 1) cn_log(e, 'w', "Storage full: removed trip %s, which %s is delivering", ti->id, ti->held_by);
+                if (pass == 2) cn_log(e, 'w', "Storage full: removed trip %s before it was uploaded", ti->id);
             }
         }
     }

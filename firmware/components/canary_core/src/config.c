@@ -138,6 +138,13 @@ bool cn_config_from_json(cn_config *c, const char *json)
         get_dbl(pw, "wake_voltage", &c->wake_voltage, 12.8, 14.4);
         get_int(pw, "sleep_delay_s", &c->sleep_delay_s, 60, 3600);
     }
+    const cJSON *dbg = cJSON_GetObjectItemCaseSensitive(doc, "debug");
+    if (cJSON_IsObject(dbg)) {
+        get_bool(dbg, "on", &c->debug);
+        const cJSON *until = cJSON_GetObjectItemCaseSensitive(dbg, "until");
+        if (cJSON_IsNumber(until)) c->debug_until = until->valuedouble > 0 && until->valuedouble < 4e9 ? (int64_t)until->valuedouble : 0;
+        if (!c->debug) c->debug_until = 0;
+    }
     const cJSON *lg = cJSON_GetObjectItemCaseSensitive(doc, "log");
     if (cJSON_IsObject(lg)) {
         get_bool(lg, "enabled", &c->log_enabled);
@@ -216,6 +223,12 @@ char *cn_config_to_json(const cn_config *c, bool redact)
     cn_jw_obj(&w);
     cn_jw_kbool(&w, "enabled", c->log_enabled);
     cn_jw_kint(&w, "retention_days", c->retention_days);
+    cn_jw_end_obj(&w);
+
+    cn_jw_key(&w, "debug");
+    cn_jw_obj(&w);
+    cn_jw_kbool(&w, "on", c->debug);
+    cn_jw_kint(&w, "until", c->debug_until);
     cn_jw_end_obj(&w);
 
     cn_jw_end_obj(&w);

@@ -468,6 +468,8 @@ typedef struct {
     bool send_odometer; /* report the odometer to the server; off where something else already does (the phone app) */
     int tz_offset_min; /* local time = UTC + this; kept current by the web UI */
     bool update_check; /* look for a new firmware on GitHub by itself, once a day on Wi-Fi (off unless switched on) */
+    bool debug;          /* detailed logging (trace.c): off unless switched on */
+    int64_t debug_until; /* unix time it switches itself off, 0 = only by hand */
 } cn_config;
 
 void cn_config_defaults(cn_config *c);
@@ -500,7 +502,15 @@ typedef struct {
     bool raw_deleted;
     int64_t end_mono;   /* this boot only: lets a trip recorded before the clock was set be dated later */
     int64_t start_rel;  /* undated drive: its start on the platform's relative clock (rel_s), 0 = unknown */
+    int64_t held_at;    /* a phone has all of it and will deliver it (unix time, 1 = clock unknown); 0 = no */
+    char held_by[24];   /* that phone's name */
+    /* its packed copy (outbox.c), known once looked at */
+    uint8_t pack;       /* CN_PACK_* */
+    uint32_t raw_crc, z_crc;
+    uint32_t z_size;
 } cn_trip_info;
+
+enum { CN_PACK_UNKNOWN = 0, CN_PACK_READY, CN_PACK_PLAIN /* cannot be packed: it goes as it was recorded */ };
 
 #define CN_TRIP_CACHE 240
 
@@ -658,6 +668,55 @@ typedef struct {
     char name[64];      /* the name it downloads as */
 } cn_report;
 
+/* ───────────────────────────── what a phone collects (outbox.c) ───────────────────────────── */
+
+struct cn_packer;
+typedef struct {
+    /* The drive being recorded is packed as it grows, so that it is ready the moment it ends; drives from
+     * before are packed in between, newest first. */
+    struct cn_packer *live, *back;
+    char live_id[36], back_id[36];
+    bool live_failed;
+    int64_t live_step_ms;
+    bool wanted;        /* a phone that collects, or a server that takes packed drives, has been seen (kept in NVS) */
+    uint32_t rev;       /* goes up whenever the list changes, which is pushed to the phone */
+    char reading[36];   /* the drive a phone is reading right now: retention leaves it alone */
+    int64_t reading_ms;
+    int phones;         /* signed-in phones that collect, right now */
+    char phone[24];     /* the last one's name, and when it was last heard */
+    int64_t phone_ms;
+} cn_outbox;
+
+/* ───────────────────────────── how the phone link has been doing (always kept) ───────────────────────────── */
+
+#define CN_LINK_SESSIONS 16
+typedef struct {
+    int64_t wall, mono;      /* when it connected */
+    uint32_t secs;
+    int16_t reason;          /* the Bluetooth reason it ended with, 0 while connected */
+    uint8_t stage;           /* 1 connected, 2 signed in, 3 collecting (protocol 2) */
+    uint32_t rx, tx, reqs;   /* bytes from and to the phone, requests answered */
+    char phone[24];
+} cn_link_session;
+
+typedef struct {
+    uint32_t connects, signins, refused, tx_fails, relays, relay_fails;
+    cn_link_session s[CN_LINK_SESSIONS];
+    int head, count;
+} cn_link_stats;
+
+/* ───────────────────────────── detailed logging (trace.c) ───────────────────────────── */
+
+typedef struct {
+    bool on;             /* what every cn_trace() checks first */
+    char *ring;          /* the newest text, cap bytes of it */
+    size_t cap;
+    uint64_t total;      /* bytes ever written: positions in the trace are counted from the start of this run */
+    uint64_t saved;      /* up to here it is on storage */
+    int64_t last_save_ms;
+    uint32_t lost;       /* lines that did not make it to storage before the ring came round */
+} cn_trace_state;
+
 typedef struct cn_engine {
     cn_platform pf;
     cn_config cfg;
@@ -707,6 +766,9 @@ typedef struct cn_engine {
 
     cn_net_status net;
     cn_sync sync;
+    cn_outbox outbox;
+    cn_link_stats link;
+    cn_trace_state trace;
     cn_adhoc adhoc;
     cn_discover discover;
     cn_report *report; /* the vehicle report, allocated when one is first started */
@@ -747,6 +809,7 @@ typedef struct cn_engine {
     bool reboot_requested, format_requested;
     uint32_t state_sig; /* checksum of the last saved state, to skip writes that change nothing */
     char link_code[8];  /* the 6-digit code that pairs a phone over Bluetooth (made on first start) */
+    bool phones_forgotten; /* since the start: then the next phone needs the code although none is paired */
     int64_t codes_cleared_wall;
     uint32_t bus_tx, bus_rx, bus_err;
 
@@ -838,6 +901,8 @@ void cn_trips_scan(cn_engine *e);
 void cn_trips_retention(cn_engine *e);
 char *cn_trip_path(cn_engine *e, const char *trip_id, const char *ext);
 int cn_trip_mark_uploaded(cn_engine *e, const char *trip_id, uint64_t bytes, bool complete);
+/* A phone has taken the whole drive and will deliver it: it stays here until the phone or the server says it arrived. */
+int cn_trip_mark_held(cn_engine *e, const char *trip_id, const char *by);
 void cn_trips_fix_clock(cn_engine *e); /* call once the wall clock becomes known */
 /* Dates the drives recorded before the real time was known. rel_before is the platform's relative clock
  * (rel_s) read just before the real time was set, 0 if unknown; wall_now the real time now. */
@@ -852,6 +917,50 @@ void cn_frozen_note(cn_engine *e);
  * Gives the recording's own CRC-32 and size, which the server checks after unpacking. False when the
  * memory is not there or the recording has a line the format does not know; send it as it is then. */
 bool cn_pack_recording(const char *src, const char *dst, uint32_t *raw_crc, long *raw_size, void (*tick)(void *), void *ctx);
+/* The same a slice at a time, also for a recording that is still growing. Open; step until it returns 0
+ * (nothing more in the file for now); finish once the recording is complete. */
+typedef struct cn_packer cn_packer;
+cn_packer *cn_pack_open(const char *src, const char *dst); /* NULL without the memory or the file */
+int cn_pack_step(cn_packer *k, long max_bytes);            /* bytes of the recording taken, 0 = caught up, -1 = cannot be packed */
+bool cn_pack_finish(cn_packer *k, uint32_t *raw_crc, long *raw_size, uint32_t *z_crc, long *z_size); /* frees k */
+void cn_pack_close(cn_packer *k, bool discard);            /* gives up; discard removes what was written */
+long cn_pack_taken(const cn_packer *k);
+long cn_pack_made(const cn_packer *k);
+
+/* ───────────────────────────── outbox: drives and the check-in, for a phone to collect ───────────────────────────── */
+
+/* Packs a slice of whatever wants packing. Call every second or so from the sync task; takes well under a second. */
+void cn_outbox_step(cn_engine *e);
+/* Drives still here that nobody has: not delivered, and not held by a phone. */
+int cn_outbox_waiting(cn_engine *e);
+/* Whether the drive's packed copy is there, with its figures filled in. Reads the note beside it the first time. */
+bool cn_outbox_packed(cn_engine *e, const char *trip_id, cn_trip_info *out);
+/* Someone who can use packed drives exists: pack ahead from now on (remembered across restarts). */
+void cn_outbox_want(cn_engine *e);
+void cn_outbox_changed(cn_engine *e);
+/* A drive or its packed copy is about to be deleted: lets go of it first (engine lock held). False while a phone is reading it. */
+bool cn_outbox_release(cn_engine *e, const char *trip_id);
+/* /api/outbox, /api/outbox/file, /api/outbox/ack and /api/checkin. False when the path is none of them. */
+bool cn_outbox_api(cn_engine *e, const struct cn_api_req *req, struct cn_api_resp *r);
+void cn_outbox_free(cn_engine *e);
+
+/* ───────────────────────────── trace ───────────────────────────── */
+
+/* One line of the detailed log: "+<ms since start> <category> <text>". Off, it costs one test. Never call it
+ * from an interrupt or a radio callback: it takes the engine's lock. */
+#define cn_trace(e, cat, ...) \
+    do { \
+        if ((e) && (e)->trace.on) cn_trace_put((e), (cat), __VA_ARGS__); \
+    } while (0)
+void cn_trace_put(cn_engine *e, const char *cat, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+/* Switches it on or off to match the settings, and off once its time is up. Call every few seconds. */
+void cn_trace_apply(cn_engine *e);
+/* Writes what is new to storage (trace.log, one older generation kept). From the sync task, not from the hooks. */
+void cn_trace_save(cn_engine *e, bool now);
+/* /api/trace and the trace as a support file. */
+bool cn_trace_api(cn_engine *e, const struct cn_api_req *req, struct cn_api_resp *r);
+void cn_trace_text(cn_engine *e, cn_buf *out);
+void cn_trace_free(cn_engine *e);
 
 /* ───────────────────────────── HTTP API ───────────────────────────── */
 
@@ -973,7 +1082,11 @@ typedef struct {
     size_t rx_len, rx_want, rx_cap;
     int code_fails;
     int64_t code_fail_ms;
+    /* the phone, from its hello: one that collects drives itself needs no uploads made through it */
+    bool v2, courier;
+    char phone[24], app[16], os[16];
     volatile bool relay_waiting, relay_done;
+    volatile bool broken; /* the two sides may be out of step: the radio side should end the connection */
     int relay_status;
     int64_t relay_time;
     char relay_location[160];
@@ -982,11 +1095,16 @@ typedef struct {
     /* critical findings already sent to the phone during this drive (one bit per monitor) */
     char alert_trip[40];
     uint64_t alerted;
+    /* what the phone was last told ('E'): the outbox's revision and the car's state */
+    uint32_t told_rev;
+    int told_vs;
+    bool told_trip;
+    int session; /* index into e->link.s, -1 none */
 } cn_link;
 
 void cn_link_init(cn_link *l, cn_engine *e, int (*tx)(void *ctx, const uint8_t *data, int len), void *tx_ctx);
 void cn_link_connected(cn_link *l, int mtu);
-void cn_link_disconnected(cn_link *l);
+void cn_link_disconnected(cn_link *l, int reason); /* reason: the radio's own number for it, for the record */
 void cn_link_feed(cn_link *l, const uint8_t *data, int len);
 bool cn_link_can_relay(const cn_link *l);
 /* Sends the phone each finding that turned critical during this drive, once ('N', a JSON array of
@@ -995,9 +1113,9 @@ bool cn_link_can_relay(const cn_link *l);
 void cn_link_poll(cn_link *l);
 /* Makes an HTTP request through the phone (blocks until it answers). 0 or -1, like cn_platform.http. */
 int cn_link_http(cn_link *l, const cn_http_req *req, cn_http_resp *resp);
+/* Tells a phone that understands it (protocol 2) that something happened: an 'E' message, JSON. */
+void cn_link_event(cn_link *l, const char *json);
 void cn_link_forget_phones(cn_engine *e);
-/* How long after the device starts the first phone may pair without the code (docs/phone-link.md). */
-#define CN_LINK_OPEN_MS (15 * 60 * 1000)
 void cn_link_new_code(cn_engine *e);
 void cn_link_load_code(cn_engine *e);
 int cn_link_phone_count(cn_engine *e);

@@ -42,6 +42,7 @@ static const char *src_text(cn_engine *e, const cn_signal *s, char *buf, size_t 
 
 /* redact: for a file someone may share (support): no network names, addresses or the VIN's serial part */
 static void status_json(cn_engine *e, cn_jw *w, bool redact);
+static void link_json(cn_engine *e, cn_jw *w);
 
 static void api_status(cn_engine *e, cn_api_resp *r)
 {
@@ -200,6 +201,17 @@ static void status_json(cn_engine *e, cn_jw *wp, bool redact)
     cn_jw_kbool(&w, "ready", e->report && e->report->done && (e->report->file[0] || e->report->mem));
     cn_jw_end_obj(&w);
     cn_jw_kint(&w, "phones", cn_link_phone_count(e));
+    cn_jw_key(&w, "phone");
+    cn_jw_obj(&w);
+    cn_jw_kbool(&w, "collecting", e->outbox.phones > 0);
+    cn_jw_kstr(&w, "name", e->outbox.phone);
+    cn_jw_kint(&w, "waiting", cn_outbox_waiting(e));
+    cn_jw_end_obj(&w);
+    cn_jw_key(&w, "debug");
+    cn_jw_obj(&w);
+    cn_jw_kbool(&w, "on", e->cfg.debug);
+    cn_jw_kint(&w, "until", e->cfg.debug_until);
+    cn_jw_end_obj(&w);
     cn_jw_kbool(&w, "update_check", e->cfg.update_check);
     cn_jw_end_obj(&w);
     unlock(e);
@@ -411,6 +423,7 @@ static void trip_info_json(cn_jw *w, const cn_trip_info *ti)
     cn_jw_kbool(w, "raw", !ti->raw_deleted && ti->bytes > 0);
     cn_jw_kstr(w, "worst", cn_sev_name(ti->worst));
     cn_jw_kint(w, "findings", ti->nfindings);
+    if (ti->held_at && !ti->uploaded_at) cn_jw_kstr(w, "held_by", ti->held_by); /* on its way: a phone has it */
     cn_jw_end_obj(w);
 }
 
@@ -593,6 +606,7 @@ static void api_config_post(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
         return;
     }
     cn_engine_save_config(e);
+    cn_trace_apply(e);
     if (profile_changed) e->profile_change_pending = true; /* applied by the vehicle task */
     cn_log(e, 'i', "Settings saved");
     api_config_get(e, r);
@@ -947,6 +961,7 @@ static void settings_json(cn_engine *e, cn_jw *wp)
     cn_jw_kint(&w, "tz_offset_min", c->tz_offset_min);
     cn_jw_kbool(&w, "update_check", c->update_check);
     cn_jw_kbool(&w, "page_password_set", c->ui_password[0] != 0);
+    cn_jw_kbool(&w, "detailed_logging", c->debug);
     cn_jw_end_obj(&w);
     *wp = w;
 }
@@ -980,6 +995,10 @@ static void debug_json(cn_engine *e, cn_jw *w)
     system_json(e, w);
     cn_jw_key(w, "status");
     status_json(e, w, true);
+    cn_jw_key(w, "phone_link");
+    cn_jw_obj(w);
+    link_json(e, w);
+    cn_jw_end_obj(w);
     lock(e);
     cn_jw_key(w, "settings");
     settings_json(e, w);
@@ -1096,6 +1115,13 @@ static void api_support_file(cn_engine *e, const char *what, cn_api_resp *r)
         cn_support_log(e, &r->body);
         r->content_type = "text/plain; charset=utf-8";
         snprintf(r->download_name, sizeof(r->download_name), "canary-log-%s.txt", day);
+    } else if (!strcmp(what, "trace")) {
+        cn_trace_save(e, true);
+        cn_trace_text(e, &r->body);
+        if (!r->body.len) cn_buf_puts(&r->body, "Detailed logging is off and nothing was recorded. Switch it on under Settings > Help and support, "
+                                                "repeat what goes wrong, and download this again.\n");
+        r->content_type = "text/plain; charset=utf-8";
+        snprintf(r->download_name, sizeof(r->download_name), "canary-trace-%s.txt", day);
     } else {
         /* everything above in one file, the log as lines: the one thing to attach to a problem report */
         cn_jw_obj(&w);
@@ -1121,6 +1147,23 @@ static void api_support_file(cn_engine *e, const char *what, cn_api_resp *r)
             if (nl) *nl = 0;
             if (skip > 0) skip--;
             else if (*line) cn_jw_str(&w, line);
+            line = nl ? nl + 1 : NULL;
+        }
+        cn_jw_end_arr(&w);
+        cn_buf_free(&log);
+        /* and the end of the detailed log, when it was on */
+        cn_trace_save(e, true);
+        cn_buf_init(&log);
+        cn_trace_text(e, &log);
+        cn_jw_key(&w, "trace");
+        cn_jw_arr(&w);
+        size_t start = log.len > 400 * 1024 ? log.len - 400 * 1024 : 0;
+        while (start && start < log.len && log.p[start - 1] != '\n') start++;
+        line = log.p ? log.p + start : NULL;
+        while (line && *line) {
+            char *nl = strchr(line, '\n');
+            if (nl) *nl = 0;
+            if (*line) cn_jw_str(&w, line);
             line = nl ? nl + 1 : NULL;
         }
         cn_jw_end_arr(&w);
@@ -1179,12 +1222,50 @@ static void api_time(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
     ok_only(r);
 }
 
+/* How the phone link has been doing: counts since the start, and the last connections with why each ended. */
+static void link_json(cn_engine *e, cn_jw *wp)
+{
+    lock(e);
+    cn_jw w = *wp;
+    const cn_link_stats *st = &e->link;
+    int64_t now = now_ms(e);
+    cn_jw_kint(&w, "collecting", e->outbox.phones);
+    cn_jw_kstr(&w, "phone", e->outbox.phone);
+    cn_jw_kint(&w, "connects", st->connects);
+    cn_jw_kint(&w, "sign_ins", st->signins);
+    cn_jw_kint(&w, "refused", st->refused);
+    cn_jw_kint(&w, "send_failures", st->tx_fails);
+    cn_jw_kint(&w, "uploads_through_phone", st->relays);
+    cn_jw_kint(&w, "uploads_failed", st->relay_fails);
+    cn_jw_key(&w, "sessions");
+    cn_jw_arr(&w);
+    for (int k = 0; k < st->count; k++) {
+        const cn_link_session *s = &st->s[(st->head - 1 - k + CN_LINK_SESSIONS * 2) % CN_LINK_SESSIONS];
+        cn_jw_obj(&w);
+        cn_jw_kint(&w, "at", s->wall);
+        cn_jw_kint(&w, "uptime_s", (s->mono - e->boot_mono) / 1000);
+        cn_jw_kint(&w, "secs", s->reason ? s->secs : (uint32_t)((now - s->mono) / 1000));
+        cn_jw_kint(&w, "reason", s->reason);
+        cn_jw_kint(&w, "stage", s->stage);
+        cn_jw_kint(&w, "rx", s->rx);
+        cn_jw_kint(&w, "tx", s->tx);
+        cn_jw_kint(&w, "requests", s->reqs);
+        cn_jw_kstr(&w, "phone", s->phone);
+        cn_jw_end_obj(&w);
+    }
+    cn_jw_end_arr(&w);
+    *wp = w;
+    unlock(e);
+}
+
 static bool route(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
 {
     const char *p = req->path + 5;
     bool get = !strcmp(req->method, "GET"), post = !strcmp(req->method, "POST");
 
-    if (get && !strcmp(p, "status")) {
+    if (cn_outbox_api(e, req, r) || cn_trace_api(e, req, r)) {
+        /* what a phone does in the background */
+    } else if (get && !strcmp(p, "status")) {
         api_status(e, r);
     } else if (get && !strcmp(p, "live")) {
         api_live(e, r);
@@ -1236,7 +1317,7 @@ static bool route(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
     } else if (get && !strcmp(p, "units")) {
         api_units(e, r);
     } else if (get && (!strcmp(p, "support/debug") || !strcmp(p, "support/snapshot") || !strcmp(p, "support/log") ||
-                       !strcmp(p, "support/bundle"))) {
+                       !strcmp(p, "support/trace") || !strcmp(p, "support/bundle"))) {
         api_support_file(e, p + 8, r);
     } else if (get && !strcmp(p, "report")) {
         cn_jw w;
@@ -1283,8 +1364,10 @@ static bool route(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
         cn_jw_kstr(&w, "code", e->link_code);
         int phones = cn_link_phone_count(e);
         cn_jw_kint(&w, "phones", phones);
-        /* the first phone can pair without the code for a while after start-up */
-        cn_jw_kbool(&w, "open_setup", phones == 0 && e->pf.mono_ms(e->pf.ctx) <= CN_LINK_OPEN_MS);
+        /* the first phone pairs without the code */
+        cn_jw_kbool(&w, "open_setup", phones == 0 && !e->phones_forgotten);
+        cn_jw_kint(&w, "v", 2);
+        link_json(e, &w);
         cn_jw_end_obj(&w);
     } else if (post && !strcmp(p, "link/new-code") && !req->phone_app) {
         cn_link_forget_phones(e);
@@ -1298,7 +1381,10 @@ static bool route(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
         if (cJSON_IsString(n)) cn_strlcpy(note, n->valuestring, sizeof(note));
         cJSON_Delete(d);
         double at = cn_trip_mark(e, note);
-        if (at < 0) {
+        cn_trace(e, "mark", "%s", note[0] ? note : "moment marked");
+        if (at < 0 && e->trace.on) {
+            cn_buf_puts(&r->body, "{\"ok\":true,\"at_s\":null}"); /* no drive, but it is in the detailed log */
+        } else if (at < 0) {
             fail(r, 409, "No drive is being recorded right now.");
         } else {
             char buf[64];
@@ -1446,12 +1532,22 @@ static void part_apply(cn_engine *e, const part_t *pt, cn_api_resp *r)
     unlock(e);
 }
 
+/* What a phone does by itself in the background. It is no sign that someone is looking: it must not keep
+ * the car's bus polled with the engine off, or the device awake. */
+static bool background(const char *path)
+{
+    static const char *const paths[] = {"/api/outbox", "/api/outbox/file", "/api/outbox/ack", "/api/checkin", "/api/trace", "/api/time", "/api/link"};
+    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++)
+        if (!strcmp(path, paths[i])) return true;
+    return false;
+}
+
 bool cn_api_handle(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
 {
     if (strncmp(req->path, "/api/", 5) != 0) return false;
     part_t pt;
     bool part = part_parse(req, &pt);
-    e->last_ui_ms = now_ms(e);
+    if (!background(req->path)) e->last_ui_ms = now_ms(e);
     if (part && pt.offset > 0 && part_from_copy(e, &pt, r)) return true;
     r->status = 200;
     r->content_type = "application/json";

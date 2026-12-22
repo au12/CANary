@@ -3,6 +3,9 @@
 #include "board.h"
 #include "canary/core.h"
 
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -48,8 +51,13 @@ void plat_fill(cn_platform *pf);
 
 /* Bluetooth LE link to the Glovebox phone app (ble.c) */
 void ble_start(void);
-bool ble_relay_ready(void);
+void ble_stop(const char *why); /* "sleep" or "restart": tells the phones, hangs up, stops the radio */
+bool ble_relay_ready(void);     /* a phone is there that makes the device's uploads for it */
 int ble_http(const cn_http_req *req, cn_http_resp *resp);
+bool ble_phone_here(void);      /* a signed-in phone is connected */
+bool ble_moving_data(void);     /* and something is being sent to it */
+void ble_trace(void);
+TaskHandle_t ble_task(void);
 bool net_wifi_connected(void);
 void plat_can_shutdown(void);
 

@@ -6,6 +6,8 @@
  *              [--wifi home|always|never] [--fast-forward SECONDS]
  *              [--days N] [--tz MINUTES] [--wear PERCENT_PER_DAY]
  *              [--glovebox URL --vehicle N [--key KEY]]
+ *              [--link PORT [--link-mtu 247] [--link-kbps N] [--link-latency MS] [--link-drop SECONDS] [--link-stall MS]]
+ *   --link serves the phone link on a TCP port, as slow and as unreliable as asked (link_server.c).
  *
  * --fast-forward runs that much history flat out before serving, ending at the present moment.
  * --days N does the same for N days of ordinary use (weekday commutes, errands, a motorway trip
@@ -13,6 +15,7 @@
  *
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "host_platform.h"
+#include "link_server.h"
 
 #include <pthread.h>
 #include <signal.h>
@@ -47,6 +50,11 @@ static void *sync_thread(void *arg)
         cn_strlcpy(st.ssid, "HomeNet", sizeof(st.ssid));
         cn_strlcpy(st.ip, "10.0.10.50", sizeof(st.ip));
         st.rssi = -52;
+        if (!st.connected && link_relay()) { /* as on the device: no Wi-Fi, but a phone that carries uploads */
+            st.connected = st.via_phone = true;
+            cn_strlcpy(st.ssid, "phone", sizeof(st.ssid));
+            st.ip[0] = 0;
+        }
         cn_net_update(g_e, &st);
         cn_sync_step(g_e);
         if (g_e->format_requested) {
@@ -65,6 +73,18 @@ static void *sync_thread(void *arg)
     return NULL;
 }
 
+/* As plat.c on the device: through the phone when there is no Wi-Fi. */
+static int sim_http(void *ctx, const cn_http_req *req, cn_http_resp *resp)
+{
+    cn_link *l = g_e && g_e->net.via_phone ? link_relay() : NULL;
+    if (l) return cn_link_http(l, req, resp);
+    if (g_e && !g_e->net.connected) {
+        memset(resp, 0, sizeof(*resp));
+        return -1;
+    }
+    return host_http_request(ctx, req, resp);
+}
+
 int main(int argc, char **argv)
 {
     signal(SIGPIPE, SIG_IGN); /* a server that hangs up mid-upload must not end the simulator */
@@ -72,6 +92,7 @@ int main(int argc, char **argv)
     int port = 8088, minutes = 12, tz_min = 0, vehicle = 0, koeo = 0;
     const char *glovebox = NULL, *key = NULL;
     double speed = 1, ff = 0, days = 0, wear = 0;
+    link_opts lo = {.mtu = 247};
     for (int i = 1; i + 1 < argc; i += 2) {
         const char *k = argv[i], *v = argv[i + 1];
         if (!strcmp(k, "--port")) port = atoi(v);
@@ -90,6 +111,12 @@ int main(int argc, char **argv)
         else if (!strcmp(k, "--vehicle")) vehicle = atoi(v);
         else if (!strcmp(k, "--key")) key = v;
         else if (!strcmp(k, "--koeo")) koeo = atoi(v);
+        else if (!strcmp(k, "--link")) lo.port = atoi(v);
+        else if (!strcmp(k, "--link-mtu")) lo.mtu = atoi(v);
+        else if (!strcmp(k, "--link-kbps")) lo.kbps = atof(v);
+        else if (!strcmp(k, "--link-latency")) lo.latency_ms = atoi(v);
+        else if (!strcmp(k, "--link-drop")) lo.drop_s = atof(v);
+        else if (!strcmp(k, "--link-stall")) lo.stall_ms = atoi(v);
     }
     if (days > 0) ff = days * 86400;
     simcar_cfg cfg;
@@ -171,6 +198,12 @@ int main(int argc, char **argv)
         g_h->stepped = false;
     }
     g_h->speed = speed;
+    g_h->http_hook = sim_http;
+    g_h->http_ctx = g_h;
+    if (lo.port && link_serve(g_e, &lo) != 0) {
+        fprintf(stderr, "could not serve the phone link on port %d\n", lo.port);
+        return 1;
+    }
     pthread_t a, b;
     pthread_create(&a, NULL, vehicle_thread, NULL);
     pthread_create(&b, NULL, sync_thread, NULL);

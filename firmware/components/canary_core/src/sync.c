@@ -10,7 +10,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define CHUNK (64 * 1024)
+#define CHUNK (128 * 1024)      /* over Wi-Fi: every request is a new https connection, so few and large */
+#define CHUNK_PHONE (16 * 1024) /* through a phone: small enough to be over in a second, and to lose little */
+#define PACK_FROM (32 * 1024)   /* a shorter drive goes as it was recorded */
+#define HELD_SKIP_S (30 * 60)   /* a drive a phone has just taken is its to deliver; after this it goes over Wi-Fi too */
 #define KM_PER_MILE 1.609344
 
 static int64_t now_ms(cn_engine *e) { return e->pf.mono_ms(e->pf.ctx); }
@@ -30,6 +33,7 @@ static void set_error(cn_engine *e, const char *fmt, ...)
     cn_strlcpy(e->sync.last_error, msg, sizeof(e->sync.last_error));
     unlock(e);
     if (changed) cn_log(e, 'w', "Sync: %s", msg);
+    else cn_trace(e, "sync", "%s", msg);
 }
 
 static int request(cn_engine *e, const char *method, const char *path, const char *ctype, const void *body, size_t len,
@@ -40,8 +44,11 @@ static int request(cn_engine *e, const char *method, const char *path, const cha
     cn_http_req req = {.method = method, .url = url, .api_key = e->cfg.gb_api_key, .content_type = ctype, .body = body,
                        .body_len = len, .timeout_ms = 20000};
     memset(resp, 0, sizeof(*resp));
+    int64_t t0 = now_ms(e);
     int rc = e->pf.http ? e->pf.http(e->pf.ctx, &req, resp) : -1;
     e->sync.last_activity_ms = now_ms(e);
+    cn_trace(e, "http", "%s %.110s body=%u -> %d in %lldms%s", method, path, (unsigned)len, rc == 0 ? resp->status : -1,
+             (long long)(now_ms(e) - t0), e->net.via_phone ? " (phone)" : "");
     if (rc != 0) {
         resp->status = -1;
         return -1;
@@ -226,6 +233,7 @@ static bool checkin(cn_engine *e, bool *have_profile)
         *have_profile = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(d, "have_profile"));
         const cJSON *packs = cJSON_GetObjectItemCaseSensitive(d, "packed_uploads");
         e->sync.server_packs = cJSON_IsNumber(packs) && packs->valuedouble >= 1;
+        if (e->sync.server_packs) cn_outbox_want(e);
         const cJSON *odo = cJSON_GetObjectItemCaseSensitive(d, "odometer");
         if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(odo, "recorded"))) {
             const cJSON *v = cJSON_GetObjectItemCaseSensitive(odo, "value"), *u = cJSON_GetObjectItemCaseSensitive(odo, "unit");
@@ -284,45 +292,6 @@ static long json_long(const char *body, const char *key, long dflt)
     return out;
 }
 
-static void pack_tick(void *ctx)
-{
-    cn_engine *e = ctx;
-    e->sync.last_activity_ms = now_ms(e); /* packing a long drive is work, not a hung upload */
-}
-
-/* A drive packed for upload: "<id>.cnz", with the recording's size and CRC in "<id>.cns". Made once,
- * kept until the server has it all, so an interrupted upload resumes on the same bytes. */
-static bool packed(cn_engine *e, const char *id, char **cnz, long *raw_size, uint32_t *raw_crc)
-{
-    char *raw = cn_trip_path(e, id, "cnl"), *z = cn_trip_path(e, id, "cnz"), *sum = cn_trip_path(e, id, "cns");
-    bool ok = false;
-    if (raw && z && sum) {
-        char *have = cn_read_file(sum, NULL);
-        unsigned long crc = 0;
-        FILE *zf = have ? fopen(z, "rb") : NULL;
-        if (zf) fclose(zf);
-        if (have && zf && sscanf(have, "%ld %lx", raw_size, &crc) == 2) {
-            *raw_crc = (uint32_t)crc;
-            ok = true;
-        } else if (!cn_pack_recording(raw, z, raw_crc, raw_size, pack_tick, e)) {
-            cn_log(e, 'w', "Could not pack drive %s for upload; sending it as it is", id);
-        } else {
-            char line[40];
-            int n = snprintf(line, sizeof(line), "%ld %08lx\n", *raw_size, (unsigned long)*raw_crc);
-            ok = cn_write_file(sum, line, (size_t)n) == 0;
-        }
-        free(have);
-    }
-    if (ok) {
-        *cnz = z;
-        z = NULL;
-    }
-    free(raw);
-    free(z);
-    free(sum);
-    return ok;
-}
-
 static void unpack_files(cn_engine *e, const char *id)
 {
     char *z = cn_trip_path(e, id, "cnz"), *sum = cn_trip_path(e, id, "cns");
@@ -349,23 +318,19 @@ static bool upload_trip(cn_engine *e, const cn_trip_info *ti)
     /* A server that takes packed drives gets a long one packed: about a sixth of the bytes, which over the
      * phone's Bluetooth link is the difference between minutes and most of an hour. */
     char enc[96] = "";
-    long raw_size = 0;
-    uint32_t raw_crc = 0;
-    char *cnz = NULL;
-    if (e->sync.server_packs && !e->sync.pack_refused && total > 32 * 1024 && packed(e, ti->id, &cnz, &raw_size, &raw_crc)) {
-        FILE *zf = fopen(cnz, "rb");
-        if (zf && raw_size == total) {
+    long raw_size = total;
+    cn_trip_info pk;
+    if (e->sync.server_packs && !e->sync.pack_refused && total > PACK_FROM && cn_outbox_packed(e, ti->id, &pk)) {
+        char *cnz = cn_trip_path(e, ti->id, "cnz");
+        FILE *zf = cnz ? fopen(cnz, "rb") : NULL;
+        if (zf) {
             fclose(f);
             f = zf;
-            fseek(f, 0, SEEK_END);
-            total = ftell(f);
-            snprintf(enc, sizeof(enc), "&enc=cnz&rawsize=%ld&rawcrc=%08lx", raw_size, (unsigned long)raw_crc);
-        } else {
-            if (zf) fclose(zf);
-            unpack_files(e, ti->id); /* out of date (the recording changed since): pack it again next time */
+            total = (long)pk.z_size;
+            snprintf(enc, sizeof(enc), "&enc=cnz&rawsize=%ld&rawcrc=%08lx", raw_size, (unsigned long)pk.raw_crc);
         }
+        free(cnz);
     }
-    free(cnz);
     free(file);
     char path[300];
     cn_http_resp r;
@@ -391,7 +356,8 @@ static bool upload_trip(cn_engine *e, const cn_trip_info *ti)
         return true;
     }
     if (offset > total) offset = 0;
-    uint8_t *buf = malloc(CHUNK);
+    size_t chunk = e->net.via_phone ? CHUNK_PHONE : CHUNK;
+    uint8_t *buf = malloc(chunk);
     if (!buf) {
         fclose(f);
         return false;
@@ -402,13 +368,14 @@ static bool upload_trip(cn_engine *e, const cn_trip_info *ti)
     e->sync.up_done = (uint64_t)offset;
     unlock(e);
     bool ok = true, complete = false;
+    int tries = 0;
     while (ok && !complete) {
         if (!e->net.connected) {
             ok = false;
             break;
         }
         fseek(f, offset, SEEK_SET);
-        size_t n = fread(buf, 1, CHUNK, f);
+        size_t n = fread(buf, 1, chunk, f);
         long long start = ti->start_wall;
         lock(e);
         for (int i = 0; i < e->ntrips; i++) /* the clock may have been set since this copy was taken */
@@ -417,6 +384,14 @@ static bool upload_trip(cn_engine *e, const cn_trip_info *ti)
         snprintf(path, sizeof(path), "/api/canary/trips/%s/chunk?vehicleId=%d&offset=%ld&total=%ld&crc=%08x&device=%s&start=%lld%s", ti->id,
                  e->cfg.gb_vehicle_id, offset, total, (unsigned)cn_crc32(0, buf, n), e->device_id, start, enc);
         st = request(e, "POST", path, "application/octet-stream", buf, n, &r);
+        if ((st < 0 || st == 502 || st == 503 || st == 504) && ++tries <= 3) {
+            /* a hiccup on the way (a dead spot, a server restarting) is no reason to put the whole drive off for
+             * minutes: the same piece again, a little later. The server says how far it got, so nothing doubles. */
+            free(r.body);
+            e->pf.delay_ms(e->pf.ctx, 1500 * tries);
+            continue;
+        }
+        if (st == 200) tries = 0;
         if (st != 200 || looks_like_html(&r)) {
             if (enc[0] && st == 422) {
                 /* the packed drive did not unpack to the recording there: send drives as they are */
@@ -460,18 +435,44 @@ static bool upload_trip(cn_engine *e, const cn_trip_info *ti)
     return ok && complete;
 }
 
+static bool pending(cn_engine *e, const cn_trip_info *ti)
+{
+    if (ti->uploaded_at || ti->raw_deleted || ti->bytes == 0) return false;
+    int64_t wall = e->pf.wall_s(e->pf.ctx);
+    return !ti->held_at || (ti->held_at > 1 && wall > 0 && wall - ti->held_at > HELD_SKIP_S);
+}
+
 static int count_pending(cn_engine *e)
 {
     int n = 0;
-    for (int i = 0; i < e->ntrips; i++) {
-        const cn_trip_info *ti = &e->trips[i];
-        if (!ti->uploaded_at && !ti->raw_deleted && ti->bytes > 0) n++;
-    }
+    for (int i = 0; i < e->ntrips; i++)
+        if (pending(e, &e->trips[i])) n++;
     return n;
+}
+
+/* The next drive to send: the newest that is ready. A person looks for the drive they just made, and the
+ * server puts them in order itself. One whose packed copy is still being made waits its turn (it asks for
+ * another sync when it is done) instead of holding up the others. */
+static bool next_drive(cn_engine *e, cn_trip_info *out)
+{
+    bool packs = e->sync.server_packs && !e->sync.pack_refused, found = false;
+    lock(e);
+    for (int i = 0; i < e->ntrips && !found; i++) {
+        const cn_trip_info *ti = &e->trips[i];
+        if (!pending(e, ti)) continue;
+        if (packs && ti->bytes > PACK_FROM && ti->pack != CN_PACK_PLAIN && !cn_outbox_packed(e, ti->id, NULL)) continue;
+        *out = *ti;
+        found = true;
+    }
+    unlock(e);
+    return found;
 }
 
 void cn_sync_step(cn_engine *e)
 {
+    cn_trace_apply(e);
+    cn_trace_save(e, false);
+    cn_outbox_step(e);
     int64_t now = now_ms(e);
     lock(e);
     bool configured = e->cfg.gb_url[0] && e->cfg.gb_vehicle_id > 0; /* the key is optional: a server without login needs none */
@@ -484,6 +485,7 @@ void cn_sync_step(cn_engine *e)
     /* a server that is down gets asked again after 1, 2, 4, 8, then every 15 minutes, not every minute for days */
     int64_t backoff = failing ? (int64_t)60000 << (e->sync.failures < 4 ? e->sync.failures : 4) : 60000;
     if (backoff > 15 * 60 * 1000) backoff = 15 * 60 * 1000;
+    if (e->net.via_phone && backoff > 30000) backoff = 30000; /* a phone is there now and gone in minutes: keep trying */
     bool retry = since > (failing ? backoff : 15 * 60 * 1000);
     bool pending_retry = e->sync.pending_trips > 0 && since > backoff;
     bool due = e->sync.force || (first && (!failing || since > 30000)) || retry || pending_retry;
@@ -512,22 +514,8 @@ void cn_sync_step(cn_engine *e)
         ok = checkin(e, &have_profile);
         if (ok && !have_profile) ok = upload_profile(e);
         if (ok && e->cfg.gb_upload_logs) {
-            /* oldest first, so the server's history fills in order */
-            for (int guard = 0; guard < CN_TRIP_CACHE && ok; guard++) {
-                cn_trip_info ti;
-                bool found = false;
-                lock(e);
-                for (int i = e->ntrips - 1; i >= 0; i--) {
-                    if (!e->trips[i].uploaded_at && !e->trips[i].raw_deleted && e->trips[i].bytes > 0) {
-                        ti = e->trips[i];
-                        found = true;
-                        break;
-                    }
-                }
-                unlock(e);
-                if (!found) break;
-                ok = upload_trip(e, &ti);
-            }
+            cn_trip_info ti;
+            for (int guard = 0; guard < CN_TRIP_CACHE && ok && next_drive(e, &ti); guard++) ok = upload_trip(e, &ti);
         }
     }
     lock(e);

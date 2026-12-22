@@ -1324,6 +1324,8 @@ const WHY_AWAKE = {
   'waiting before sleep': 'The car is off; staying up a few minutes to sync',
   'upload in progress': 'Finishing an upload first',
   'web interface in use': 'Staying awake while this page is open',
+  'getting the last drive ready': 'Getting the last drive ready to send',
+  'a phone is collecting drives': 'A phone is collecting the drives',
   'installing a firmware update': 'Installing a firmware update',
   'vehicle off': 'The car is off',
 };
@@ -1417,12 +1419,15 @@ const Device = {
     if (!ON_PHONE && !c.wifi.networks.length && !phones && !n.connected) out += notice('#/device/wifi', 'busy', 'Add your home Wi-Fi, or pair the Glovebox app, so drives reach Glovebox.');
     if (ON_PHONE) { /* nothing about storage: the app keeps the drives */ } else if (!sd.present) out += notice('#/device/storage', 'bad', 'No storage: drives are checked but not recorded.');
     else if (sd.total && sd.free / sd.total < 0.05) out += notice('#/device/storage', 'busy', `Storage nearly full: ${bytes(sd.free)} left.`);
+    if (st.debug && st.debug.on) out += notice('#/device/support', 'info', 'Detailed logging is on.');
     if (st.report && st.report.running) out += notice('#/device/test', 'info', 'Testing the car for a profile. Keep the ignition on.');
 
     const wifi = n.connected && !n.via_phone ? [`Connected to ${n.ssid}`, 'good'] : n.ap_active ? [`Own network on: ${n.ap_ssid}`, 'busy']
       : c.wifi.networks.length ? [`${c.wifi.networks.length} saved; none in range`, 'idle'] : ['Add your home Wi-Fi', 'busy'];
     let gb;
-    if (!sy.configured) gb = ['Not set up', phones ? 'idle' : 'busy'];
+    const ph = st.phone || {};
+    const wait = ph.waiting ? `${ph.waiting} ${plural(ph.waiting, 'drive')} waiting` : 'every drive collected';
+    if (!sy.configured) gb = phones ? [`Through the phone app: ${wait}`, ph.waiting ? 'busy' : 'good'] : ['Not set up', 'busy'];
     else if (sy.busy) gb = [sy.up_total > 0 ? `Uploading ${Math.round(100 * sy.up_done / sy.up_total)}%` : 'Syncing now', 'busy'];
     else if (sy.last_error) gb = ['The last sync failed', 'bad'];
     else if (known(sy.last_ok)) gb = [`Synced ${ago(sy.last_ok)}${sy.pending_trips ? `, ${sy.pending_trips} ${plural(sy.pending_trips, 'drive')} waiting` : ''}`, 'good'];
@@ -1436,7 +1441,7 @@ const Device = {
     if (!ON_PHONE) out += group('Connections', [
       navRow('#/device/wifi', 'wifi', 'Wi-Fi', wifi[0], wifi[1]),
       navRow('#/device/glovebox', 'cloud', 'Glovebox', gb[0], gb[1]),
-      navRow('#/device/phone', 'phone', 'Phone app', phones ? `${phones} ${plural(phones, 'phone')} paired` : 'No phone paired', phones ? 'good' : 'idle'),
+      navRow('#/device/phone', 'phone', 'Phone app', ph.collecting ? `Connected to ${ph.name || 'a phone'}` : phones ? `${phones} ${plural(phones, 'phone')} paired` : 'No phone paired', phones ? 'good' : 'idle'),
     ]);
     out += group('This car', [
       navRow('#/device/vehicle', 'car', 'Vehicle', `${prof}${c.tuned ? ', tuned' : ''}`, st.vehicle.vin ? 'good' : 'idle'),
@@ -1495,7 +1500,7 @@ const Pages = {
       const g = S.cfg.glovebox;
       return `${subHead('Glovebox', 'Glovebox keeps the odometer up to date and turns your drives into a weekly report.')}
         <div class="sheet set-card"><div class="set-row state" id="pgSyncState"></div>
-          <div class="set-row"><span class="muted">The easy way: in the Glovebox app, Settings, then CANary. It fills all of this in.</span></div></div>
+          <div class="set-row"><span class="muted">The easy way is the Glovebox app: once a phone is paired, it brings the drives to Glovebox by itself. Below is for sending them over Wi-Fi as well.</span></div></div>
         <h2 class="set-label">Without the app</h2><div class="sheet set-card"><form class="form pad" data-form="glovebox">
           <label>Glovebox address<input class="field" name="url" type="url" inputmode="url" placeholder="http://192.168.1.10:8080" value="${esc(g.url)}" autocapitalize="none" spellcheck="false"></label>
           <label>API key<input class="field" name="api_key" type="password" autocomplete="off" placeholder="${g.api_key_set ? 'Saved. Type to replace it' : 'Paste the key'}"><small>Glovebox makes one on the car’s CANary page. Leave it empty if your Glovebox has no sign-in.</small></label>
@@ -1511,7 +1516,9 @@ const Pages = {
     live(st) {
       const sy = st.sync;
       let head, text, l = 'ok';
-      if (!sy.configured) { l = 'nodata'; head = 'Not connected'; text = 'Set it up from the Glovebox app, or enter the address and vehicle number below.'; }
+      if (!sy.configured && st.phones) { head = 'Through the phone app'; text = 'The Glovebox app collects the drives over Bluetooth and delivers them. Nothing has to be filled in here.'
+        + (st.phone && st.phone.waiting ? ` ${st.phone.waiting} ${plural(st.phone.waiting, 'drive')} waiting for the phone.` : ' The phone has every drive.'); }
+      else if (!sy.configured) { l = 'nodata'; head = 'Not connected'; text = 'Pair the Glovebox app, or enter the address and vehicle number below.'; }
       else if (sy.busy) { l = 'nodata'; head = sy.up_total > 0 ? `Uploading a drive, ${Math.round(100 * sy.up_done / sy.up_total)}%` : 'Syncing now'; text = `${sy.pending_trips} ${plural(sy.pending_trips, 'drive')} waiting.`; }
       else if (sy.last_error) { l = 'warning'; head = 'The last sync failed'; text = sy.last_error; }
       else if (known(sy.last_ok)) {
@@ -1525,18 +1532,28 @@ const Pages = {
 
   phone: {
     html() {
-      return `${subHead('Phone app', 'The Glovebox app connects to CANary over Bluetooth in the car: live readings and codes on the phone, and your drives carried to Glovebox when CANary has no Wi-Fi.')}
+      return `${subHead('Phone app', 'The Glovebox app connects to CANary over Bluetooth in the car: live readings and codes on the phone, and it collects your drives and brings them to Glovebox. Up to three phones at once.')}
         <div class="sheet set-card"><div class="set-row block" id="pgLink"><span class="muted">Loading</span></div></div>
-        <p class="footnote">Pair from the app: Settings, then CANary. The first phone needs no code for 15 minutes after CANary starts; after that, a phone signed in to Glovebox gets the code from Glovebox once CANary has checked in, or you type the code shown here.</p>
+        <p class="footnote">Pair from the app: Settings, then CANary. The first phone needs no code. After that, a phone signed in to Glovebox gets the code from Glovebox by itself, or you type the code shown here.</p>
+        <div id="pgSessions"></div>
         <div class="sheet set-card"><div class="set-row"><span class="nr-text"><b>Start over</b><span>A new code, and every paired phone has to pair again.</span></span><button class="btn small" type="button" data-act="link-new">New code</button></div></div>`;
     },
     after() { Pages.phone.load(); },
+    tick() { Pages.phone.load(); },
+    /* the last connections, with why each ended in words */
+    sessions(d) {
+      const why = { 8: 'out of range', 19: 'the app let go', 21: 'CANary went to sleep', 22: 'CANary hung up', 5: 'pairing failed', 6: 'the phone or CANary lost the pairing', 34: 'the phone stopped answering', 62: 'could not connect' };
+      const list = (d.sessions || []).slice(0, 6);
+      if (!list.length) return '';
+      return `<h2 class="set-label">Last connections</h2><div class="sheet set-card">${list.map(x => `<div class="set-row info"><span>${esc(x.phone || (x.stage > 1 ? 'A phone' : 'Did not sign in'))}<small class="muted"> ${known(x.at) ? esc(whenIn(x.at)) : ''}</small></span><b>${x.reason ? `${dur(x.secs)}, ${esc(why[x.reason] || `ended (${x.reason})`)}` : `connected, ${dur(x.secs)}`}</b></div>`).join('')}</div>`;
+    },
     async load() {
       try {
         const d = await api('/api/link');
         S.link = d;
         setHTML($('#pgLink'), `<span class="muted">Pairing code</span><p class="pair-code" aria-label="Pairing code">${esc(d.code.slice(0, 3))} ${esc(d.code.slice(3))}</p>
-          <span class="muted">${d.phones ? `${d.phones} ${plural(d.phones, 'phone')} paired.` : d.open_setup ? 'No phone paired yet. The first phone can pair without this code for now.' : 'No phone paired yet.'}</span>`);
+          <span class="muted">${d.phones ? `${d.phones} ${plural(d.phones, 'phone')} paired.` : d.open_setup ? 'No phone paired yet. The first phone pairs without this code.' : 'No phone paired yet.'}${d.collecting ? ` Connected now: ${esc(d.phone || 'a phone')}.` : ''}</span>`);
+        setHTML($('#pgSessions'), this.sessions(d));
       } catch (e) {
         setHTML($('#pgLink'), `<span class="muted">${esc(e.message)}</span>`);
       }
@@ -1736,13 +1753,17 @@ const Pages = {
       const dl = (path, name, label) => `<button class="btn small" type="button" data-dl="${path}" data-name="${name}">${icon('down')}${label || 'Download'}</button>`;
       const row = (id, title, say, detail, button) => `<div class="set-row dl-row"><span class="nr-text"><b>${esc(title)} ${infoBtn(id)}</b><span>${say}</span>${tech(id, detail)}</span>${button}</div>`;
       return `${subHead('Help and support', 'Something not working, or want your car supported? Download what is needed here and attach it to <a href="https://github.com/au12/CANary/issues/new/choose" data-outside>an issue on GitHub</a>. Nothing is sent anywhere by itself.')}
-        <div class="sheet set-card"><div class="set-row dl-row lead"><span class="nr-text"><b>Support bundle ${infoBtn('bundle')}</b><span>The one file to attach to a problem report: debug info, a snapshot of right now and the device log.</span>${tech('bundle', 'One JSON file: <code>debug</code>, <code>snapshot</code> and <code>log</code> (the newest 3,000 lines) as described below. About 100 to 500 KB. Over Bluetooth it takes up to a minute.')}</span>${dl('/api/support/bundle', 'canary-support-{date}.json')}</div></div>
+        <div class="sheet set-card"><div class="set-row dl-row lead"><span class="nr-text"><b>Support bundle ${infoBtn('bundle')}</b><span>The one file to attach to a problem report: debug info, a snapshot of right now and the device log.</span>${tech('bundle', 'One JSON file: <code>debug</code>, <code>snapshot</code>, <code>log</code> (the newest 3,000 lines) and <code>trace</code> (the detailed log, when it was on) as described below. About 100 to 500 KB. Over Bluetooth it takes up to a minute.')}</span>${dl('/api/support/bundle', 'canary-support-{date}.json')}</div></div>
         <p class="footnote">These files leave out passwords, keys, Wi-Fi names, addresses and the serial part of the VIN (the last six characters). Drive data shows when and how the car was driven.</p>
         <h2 class="set-label">One at a time</h2><div class="sheet set-card">
           ${row('debug', 'Debug info', 'Firmware, hardware, settings and how this car is read.', 'JSON: firmware and build, reset reason, memory, storage; every setting as set or not set (never its value); the car’s state, CAN speed and identifier length, which units answer standard requests and their support lists; every request of the vehicle profile and whether this car answers it (the same as <i>What this car answers</i>), readings learned as frozen; the recent events.', dl('/api/support/debug', 'canary-debug-{date}.json'))}
           ${row('snap', 'Telemetry snapshot', 'Every reading, check and code at this moment. Best taken with the engine running.', 'JSON: <code>/api/status</code>, <code>/api/findings</code> (every check with its value, limits and status), <code>/api/dtcs</code>, the readings this car reports with value, lowest, highest and average since the engine started, the car’s own self-tests, battery rest and cranking voltage and service counters. Values are metric.', dl('/api/support/snapshot', 'canary-snapshot-{date}.json'))}
           ${row('log', 'Device log', 'What CANary has been doing: Wi-Fi, syncs, drives, warnings and errors.', 'Plain text: <code>device.log.1</code> then <code>device.log</code> from storage (up to about 1 MB), one event a line with time, seconds since start and level. Network names, the Glovebox address and the VIN’s serial part are replaced.', dl('/api/support/log', 'canary-log-{date}.txt'))}
           ${row('answers', 'What this car answers', 'Which of the profile’s readings this car gave, and which it refused.', 'JSON from <code>/api/support</code>: per request of the vehicle profile its control unit, service and identifier, whether the car answered, good and failed replies, and the readings that use it.', dl('/api/support', 'canary-answers-{model}.json'))}
+        </div>
+        <h2 class="set-label">Detailed logging</h2><div class="sheet set-card">
+          ${toggleRow('debug', 'Detailed logging', S.cfg.debug && S.cfg.debug.on ? (S.cfg.debug.until ? `On. Switches itself off ${whenIn(S.cfg.debug.until)}.` : 'On.') : 'For finding out why something goes wrong. Off normally; it switches itself off after a week.', !!(S.cfg.debug && S.cfg.debug.on))}
+          ${row('trace', 'Detailed log', 'Switch it on, repeat what goes wrong, then download this (it is in the support bundle too).', 'Plain text, one line an event: milliseconds since the start, a category and what happened. <code>ble</code> connections, signal strength, intervals and why a connection ended; <code>link</code> every message between phone and CANary with its size and how long it waited; <code>outbox</code> drives being packed; <code>http</code> requests to Glovebox; <code>net</code> Wi-Fi; <code>car</code> its state and bus traffic; <code>pwr</code> why it stays awake; <code>sys</code> memory, stacks and the longest step, every ten seconds. Kept in memory and in <code>trace.log</code> (up to 2 MB, one older file). Network names, the Glovebox address and the VIN’s serial part are replaced.', dl('/api/support/trace', 'canary-trace-{date}.txt'))}
         </div>
         <h2 class="set-label">Drive data</h2><div class="sheet set-card" id="supDrives"><div class="set-row"><span class="muted">Loading</span></div></div>
         <p class="footnote">${infoBtn('drv')} What a recording holds</p>${tech('drv', 'A <code>.cnl</code> file: a header (device, firmware, the VIN without its serial part, profile, start time, the list of readings), then one line a sample: milliseconds since the start, reading number, value; and events (codes, self-tests, marks) on lines starting with <code>!</code>. <code>canary-replay</code> runs a profile’s checks over one. Format: <a href="https://github.com/au12/CANary/blob/main/docs/log-format.md" data-outside>docs/log-format.md</a>.')}
@@ -1984,12 +2005,14 @@ view.addEventListener('change', async e => {
     retention_days: () => ({ log: { retention_days: Math.min(365, Math.max(1, Math.round(+v) || 7)) } }),
     device_name: () => ({ device_name: v.trim() || 'CANary' }),
     update_check: () => ({ update_check: on }),
+    debug: () => ({ debug: { on, until: on ? Math.floor(Date.now() / 1000) + 7 * 86400 : 0 } }),
   };
   if (!patches[k]) return;
   if (await saveConfig(patches[k]())) {
     if (k === 'units') S.imperial = v === '1';
     if (k === 'profile' || k === 'tuned') S.meta = null;
     if (k === 'device_name') pollStatus();
+    if (k === 'debug') Device.draw();
     if (!Device.sub) setHTML($('#setHome'), Device.homeBody());
   } else if (el.type === 'checkbox') {
     el.checked = !on;

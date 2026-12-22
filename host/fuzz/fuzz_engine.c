@@ -110,21 +110,32 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n)
                                         "/api/diag/request", "/api/wake", "/api/trips/x/series", "/api/support/bundle",
                                         "/api/support/debug", "/api/support/snapshot", "/api/support/log", "/api/units",
                                         "/api/report", "/api/report/start", "/api/report/stop", "/api/report/file",
-                                        "/api/discover", "/api/devicelog", "/api/trips/x/log", NULL};
+                                        "/api/discover", "/api/devicelog", "/api/trips/x/log", NULL,
+                                        "/api/outbox", "/api/outbox/file", "/api/outbox/ack", "/api/checkin", "/api/trace",
+                                        "/api/support/trace", "/api/link", "/api/mark"};
+    enum { NPATHS = sizeof(paths) / sizeof(paths[0]) };
     uint8_t sel = fz_u8(&g_in), which = fz_u8(&g_in);
     char *path = fz_part(&g_in), *query = fz_part(&g_in), *body = fz_part(&g_in);
-    const char *p = paths[which % 28];
+    const char *p = paths[which % NPATHS];
     if (!p || (sel & 0x80)) p = path;
     char full[300];
-    if (which % 28 == 26 && g_e->ntrips) {
+    if (which % NPATHS == 26 && g_e->ntrips) {
         snprintf(full, sizeof(full), "/api/trips/%s/log", g_e->trips[0].id);
         p = full;
     }
-    if (which % 28 == 14 && g_e->ntrips) {
+    if (which % NPATHS == 14 && g_e->ntrips) {
         snprintf(full, sizeof(full), "/api/trips/%s/series", g_e->trips[0].id);
         p = full;
     }
-    api(sel & 0x40 ? "POST" : "GET", p, query, body);
+    if (which % NPATHS == 29 && g_e->ntrips && (sel & 1)) {
+        snprintf(full, sizeof(full), "id=%s&%.200s", g_e->trips[0].id, query);
+        cn_outbox_step(g_e);
+        api("GET", p, full, NULL);
+    } else {
+        api(sel & 0x40 ? "POST" : "GET", p, query, body);
+    }
+    g_e->cfg.debug = sel & 0x08; /* the detailed log on and off, whatever the input set it to */
+    cn_trace_apply(g_e);
     g_e->reboot_requested = g_e->format_requested = false;
     if ((sel & 0x30) == 0x30)
         for (int i = 0; i < 1 + (sel & 0x0F); i++) cn_vehicle_step(g_e); /* lets a started report or search take steps */
@@ -143,6 +154,16 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n)
     uint8_t sel = fz_u8(&g_in);
     cn_link_connected(&l, 23 + (sel & 0x3F) * 8);
     l.authed = sel & 0x80;
+    if (sel & 0x40) {
+        /* a whole message of a kind the link knows, so that what is inside gets looked at */
+        static const char kinds[] = "PAQhaqp?";
+        uint32_t len = (uint32_t)(g_in.n > 481 ? 480 : g_in.n ? g_in.n - 1 : 0);
+        uint8_t msg[6 + 480] = {0x80, (uint8_t)kinds[fz_u8(&g_in) % 8], 0, 0, (uint8_t)(len >> 8), (uint8_t)len};
+        memcpy(msg + 6, g_in.d, len);
+        cn_link_feed(&l, msg, (int)(6 + len));
+        g_in.d += len;
+        g_in.n -= len;
+    }
     while (g_in.n > 0) {
         uint8_t len = fz_u8(&g_in);
         size_t take = len % 64 + 1;
@@ -151,7 +172,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n)
         g_in.d += take;
         g_in.n -= take;
     }
-    cn_link_disconnected(&l);
+    cn_link_disconnected(&l, 0);
     if (g_e->vs == CN_VS_KOEO) abort(); /* would make the clear-codes path reachable; keep the fuzzer honest */
 #elif defined(FZ_SYNC)
     for (int i = 0; i < g_e->ntrips; i++) {

@@ -48,15 +48,22 @@ CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
 CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=y
 CONFIG_LWIP_SNTP_MAX_SERVERS=2
 
-# Bluetooth LE for the Glovebox phone app (main/ble.c): peripheral only, one phone at a time, bonds kept
+# Bluetooth LE for the Glovebox phone app (main/ble.c): peripheral only, three phones at a time, bonds kept
 CONFIG_BT_ENABLED=y
 CONFIG_BT_NIMBLE_ENABLED=y
 CONFIG_BT_NIMBLE_ROLE_CENTRAL=n
 CONFIG_BT_NIMBLE_ROLE_OBSERVER=n
 CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y
 CONFIG_BT_NIMBLE_ROLE_BROADCASTER=y
-CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
-CONFIG_BT_NIMBLE_MAX_BONDS=4
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=3
+CONFIG_BT_NIMBLE_MAX_BONDS=6
+# Every outgoing packet comes from the first of these pools, two blocks each at the default 256 bytes, and
+# the default 12 blocks were gone after six packets: whole packets fit one block now, and there are enough
+# of them to fill the radio's turns (they live in PSRAM).
+CONFIG_BT_NIMBLE_MSYS_1_BLOCK_COUNT=56
+CONFIG_BT_NIMBLE_MSYS_1_BLOCK_SIZE=320
+CONFIG_BT_NIMBLE_MSYS_2_BLOCK_COUNT=8
+CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=5120
 CONFIG_BT_NIMBLE_NVS_PERSIST=y
 CONFIG_BT_NIMBLE_SM_SC=y
 CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=247

@@ -189,8 +189,8 @@ async function run() {
     const page = await newPage(browser, 'desktop', false);
     await open(page, PARKED, '/device/support');
     await page.waitForFunction(() => !/Loading/.test(document.querySelector('#supDrives').innerText), null, { timeout: 15000 });
-    const today = new Date();
-    const ymd = `${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, '0')}${String(today.getDate()).padStart(2, '0')}`;
+    /* CANary names the file itself, and knows no time zone: the date is UTC's */
+    const ymd = new Date().toISOString().slice(0, 10).replace(/-/g, '');
     for (const [dl, name, kind] of [['/api/support/bundle', `canary-support-${ymd}.json`, 'json'], ['/api/support/debug', `canary-debug-${ymd}.json`, 'json'],
       ['/api/support/snapshot', `canary-snapshot-${ymd}.json`, 'json'], ['/api/support/log', `canary-log-${ymd}.txt`, 'text'], ['/api/support', 'canary-answers-3VV2B7AX5JM.json', 'json']]) {
       const got = await downloadInBrowser(page, `button[data-dl="${dl}"]`, dl);

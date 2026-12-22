@@ -253,8 +253,13 @@ void net_poll(void)
     int64_t now = now_ms();
     /* Rescue: networks are configured but none has ever worked since boot, so offer the access point for a while. */
     bool rescue = n > 0 && !s_ever_connected && !wifi_ok_get() && now > 75000 && now < 75000 + 10 * 60000;
+    /* Wi-Fi and Bluetooth share one radio, and an access point nobody uses takes a good part of it. With no
+     * network set up it is on so that CANary can be reached; while a phone is connected, it is reached already. */
+    static int64_t phone_ms = -1000000;
+    if (ble_phone_here()) phone_ms = now;
+    bool reached = now - phone_ms < 90000;
     /* never pull the access point out from under someone who is using it */
-    bool want_ap = g_recovery || n == 0 || ap_mode == 1 || now < s_ap_until_ms || rescue || (s_ap_on && s_ap_clients > 0);
+    bool want_ap = g_recovery || (n == 0 && !reached) || ap_mode == 1 || now < s_ap_until_ms || rescue || (s_ap_on && s_ap_clients > 0);
     wifi_mode_t mode = want_ap ? WIFI_MODE_APSTA : WIFI_MODE_STA;
     bool cfg_changed = gen != s_cfg_gen;
     if (!s_started || mode != s_mode || cfg_changed) {
@@ -285,6 +290,7 @@ void net_poll(void)
                 if (!strcmp(nets[k].ssid, s_ssid)) keep = true;
             if (!keep) esp_wifi_disconnect();
         }
+        cn_trace(g_engine, "net", "access point %s (networks=%d phone=%d clients=%d)", want_ap ? "on" : "off", n, reached, s_ap_clients);
         s_mode = mode;
         s_cfg_gen = gen;
         s_ap_on = want_ap;
@@ -302,7 +308,16 @@ void net_poll(void)
         s_connecting = false;
         esp_wifi_disconnect();
     }
-    if (n > 0 && !g_recovery && !s_connected && !s_connecting && now >= s_next_try_ms) try_connect(nets, n);
+    /* A look for known networks takes the radio away from Bluetooth for more than a second: while a phone is
+     * being sent something it waits, though never for longer than two minutes. */
+    static int64_t looked_ms;
+    bool hold = ble_moving_data() && now - looked_ms < 120000;
+    if (n > 0 && !g_recovery && !s_connected && !s_connecting && now >= s_next_try_ms && !hold) {
+        looked_ms = now;
+        cn_trace(g_engine, "net", "looking for known networks");
+        try_connect(nets, n);
+        if (reached && !s_connecting && s_next_try_ms < now + 60000) s_next_try_ms = now + 60000;
+    }
     after_time_sync();
     if (s_connected && !wifi_ok_get()) wifi_ok_set(true);
     if (s_connected) {

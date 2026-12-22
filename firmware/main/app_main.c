@@ -29,6 +29,8 @@ volatile bool g_ota_active;
 
 /* Heartbeats: each long-running task notes the time it last went round its loop. */
 static volatile int64_t s_beat_vehicle, s_beat_sync;
+static volatile uint32_t s_step_max; /* the vehicle task's longest step since the last look, in ms */
+static TaskHandle_t s_t_vehicle, s_t_sync, s_t_house;
 static bool s_recovery_auto; /* entered after repeated crashes, not by the button */
 
 static int64_t uptime_ms(void) { return esp_timer_get_time() / 1000; }
@@ -51,6 +53,8 @@ static void vehicle_task(void *arg)
     for (;;) {
         s_beat_vehicle = uptime_ms();
         cn_vehicle_step(g_engine);
+        uint32_t took = (uint32_t)(uptime_ms() - s_beat_vehicle);
+        if (took > s_step_max) s_step_max = took;
     }
 }
 
@@ -95,9 +99,34 @@ static void restart_cleanly(const char *why)
     if (g_engine) {
         cn_log(g_engine, 'e', "Restarting: %s", why);
         if (g_engine->trip.active) cn_trip_end(g_engine, "restart");
+        cn_trace_save(g_engine, true);
     }
+    ble_stop("restart");
     sd_unmount();
     esp_restart();
+}
+
+/* With detailed logging on: how the board is doing, every ten seconds. */
+static void trace_board(void)
+{
+    static uint32_t tx0, rx0, err0;
+    cn_engine *e = g_engine;
+    cn_trace(e, "sys", "heap=%u min=%u block=%u psram=%u stacks vehicle=%u sync=%u link=%u house=%u step=%ums", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned)(s_t_vehicle ? uxTaskGetStackHighWaterMark(s_t_vehicle) : 0),
+             (unsigned)(s_t_sync ? uxTaskGetStackHighWaterMark(s_t_sync) : 0), (unsigned)(ble_task() ? uxTaskGetStackHighWaterMark(ble_task()) : 0),
+             (unsigned)(s_t_house ? uxTaskGetStackHighWaterMark(s_t_house) : 0), (unsigned)s_step_max);
+    s_step_max = 0;
+    cn_trace(e, "car", "%s battery=%.2fV bus tx=%u rx=%u err=%u drive=%s %ukB", cn_vs_name(e->vs), (double)e->vbat, (unsigned)(e->bus_tx - tx0),
+             (unsigned)(e->bus_rx - rx0), (unsigned)(e->bus_err - err0), e->trip.active ? e->trip.id : "-", (unsigned)(e->trip.bytes / 1024));
+    tx0 = e->bus_tx;
+    rx0 = e->bus_rx;
+    err0 = e->bus_err;
+    char why[48];
+    bool can = cn_power_can_sleep(e, why, sizeof(why));
+    cn_trace(e, "pwr", "%s: %s; waiting=%d phones=%d wifi=%d ap=%d sync=%s%s%s", can ? "may sleep" : "awake", why, cn_outbox_waiting(e), e->outbox.phones,
+             net_wifi_connected(), e->net.ap_active, e->sync.busy ? "busy" : "idle", e->sync.last_error[0] ? " last error: " : "", e->sync.last_error);
+    ble_trace();
 }
 
 /* Car is off and everything is uploaded: stop the radios, put the board's parts to
@@ -108,6 +137,8 @@ static void sleep_until_engine_start(const char *why)
     cn_config cfg = g_engine->cfg;
     cn_log(g_engine, 'i', "Going to sleep (%s), battery %.2f V", why, (double)g_engine->vbat);
     esp_task_wdt_delete(NULL); /* this loop dozes on purpose */
+    cn_trace_save(g_engine, true);
+    ble_stop("sleep");
     web_stop();
     net_stop();
     vTaskDelay(pdMS_TO_TICKS(200));
@@ -194,11 +225,18 @@ static void housekeeping_task(void *arg)
         was_pressed = pressed;
         set_status_led();
         if (!g_engine) continue;
+        static int64_t looked;
+        if (g_engine->trace.on && now - looked >= 10000) {
+            looked = now;
+            trace_board();
+        }
 
         if (g_engine->reboot_requested) {
             esp_task_wdt_reset();
             vTaskDelay(pdMS_TO_TICKS(1200));
             if (g_engine->trip.active) cn_trip_end(g_engine, "restart");
+            cn_trace_save(g_engine, true);
+            ble_stop("restart");
             sd_unmount();
             esp_restart();
         }
@@ -337,7 +375,7 @@ void app_main(void)
 
     web_start();
     ble_start();
-    xTaskCreate(vehicle_task, "vehicle", 12288, NULL, 6, NULL);
-    xTaskCreate(sync_task, "sync", 16384, NULL, 4, NULL);
-    xTaskCreate(housekeeping_task, "house", 6144, NULL, 3, NULL);
+    xTaskCreate(vehicle_task, "vehicle", 12288, NULL, 6, &s_t_vehicle);
+    xTaskCreate(sync_task, "sync", 16384, NULL, 4, &s_t_sync);
+    xTaskCreate(housekeeping_task, "house", 6144, NULL, 3, &s_t_house);
 }
