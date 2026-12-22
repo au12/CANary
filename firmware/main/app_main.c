@@ -106,7 +106,7 @@ static void restart_cleanly(const char *why)
     esp_restart();
 }
 
-/* With detailed logging on: how the board is doing, every ten seconds. */
+/* In debug mode: how the board is doing, every ten seconds. */
 static void trace_board(void)
 {
     static uint32_t tx0, rx0, err0;

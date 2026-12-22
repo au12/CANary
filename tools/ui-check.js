@@ -173,6 +173,28 @@ async function run() {
     await page.selectOption('select[data-set=units]', '1');
     await page.waitForTimeout(800);
 
+    /* debug mode: off to begin with, switched on for a week, its record downloads, and off again */
+    await open(page, PARKED, '/device/support');
+    const debug = 'input[data-set=debug]';
+    check(await page.$eval(debug, el => !el.checked), 'debug mode is on without anyone switching it on');
+    await page.$eval(debug, el => el.closest('label').click());
+    await page.waitForTimeout(1200);
+    cfg = await (await page.request.get(`${PARKED}/api/config`)).json();
+    if (cfg.config.debug) { /* 0.8 and later */
+      const days = (cfg.config.debug.until - Date.now() / 1000) / 86400;
+      check(cfg.config.debug.on && days > 6.9 && days < 7.1, `debug mode saved ${JSON.stringify(cfg.config.debug)}`);
+      check(/Switches itself off/.test(await page.innerText('.toggle:has(input[data-set=debug])')), 'debug mode does not say when it ends');
+      await open(page, PARKED, '/device');
+      check(/Debug mode is on/.test(await page.innerText('#setHome')), 'Settings does not say that debug mode is on');
+      await open(page, PARKED, '/device/support');
+      const rec = await (await page.request.get(`${PARKED}/api/support/trace`)).text();
+      check(/canary-trace|\+\d+ \w+ /.test(rec), 'debug mode recorded nothing');
+      await page.$eval(debug, el => el.closest('label').click());
+      await page.waitForTimeout(1200);
+      cfg = await (await page.request.get(`${PARKED}/api/config`)).json();
+      check(!cfg.config.debug.on && !cfg.config.debug.until, 'debug mode did not switch off');
+    }
+
     /* (i) opens and closes its details */
     await open(page, PARKED, '/device/support');
     const btn = await page.$('[data-tech=bundle]');

@@ -1,4 +1,4 @@
-/* Detailed logging: what the radio, the phone link, the uploads, the car's bus and the board are doing,
+/* Debug mode: what the radio, the phone link, the uploads, the car's bus and the board are doing,
  * line by line, for finding out why something went wrong. Off unless switched on in Settings > Help and
  * support (or from the Glovebox app, which switches its own on with it), and it switches itself off again.
  *
@@ -23,6 +23,7 @@
 #define FILE_MAX_INTERNAL (96 * 1024)       /* on the device's own 6 MB */
 #define SAVE_EVERY_MS 10000
 #define SAVE_AT_BYTES (24 * 1024)
+#define RUNS_FOR_S (7 * 86400)              /* it ends by itself, whoever switched it on and however */
 
 static int64_t now_ms(cn_engine *e) { return e->pf.mono_ms(e->pf.ctx); }
 static void lock(cn_engine *e) { if (e->pf.lock) e->pf.lock(e->pf.ctx); }
@@ -71,9 +72,12 @@ static void head_line(cn_engine *e)
 void cn_trace_apply(cn_engine *e)
 {
     int64_t wall = e->pf.wall_s(e->pf.ctx);
-    bool expired = false;
+    bool expired = false, dated = false;
     lock(e);
-    if (e->cfg.debug && e->cfg.debug_until > 0 && wall > e->cfg.debug_until) {
+    if (e->cfg.debug && wall > 0 && (e->cfg.debug_until <= 0 || e->cfg.debug_until > wall + 4 * RUNS_FOR_S)) {
+        e->cfg.debug_until = wall + RUNS_FOR_S; /* no end given, or one set while the clock was wrong */
+        dated = true;
+    } else if (e->cfg.debug && wall > e->cfg.debug_until && e->cfg.debug_until > 0) {
         e->cfg.debug = false;
         e->cfg.debug_until = 0;
         expired = true;
@@ -92,10 +96,8 @@ void cn_trace_apply(cn_engine *e)
         e->trace.on = false; /* the ring stays: what was recorded can still be read */
     }
     unlock(e);
-    if (expired) {
-        cn_engine_save_config(e);
-        cn_log(e, 'i', "Detailed logging switched itself off");
-    }
+    if (expired || dated) cn_engine_save_config(e);
+    if (expired) cn_log(e, 'i', "Debug mode switched itself off");
 }
 
 static const char *trace_path(cn_engine *e, bool old, char *out, size_t n)

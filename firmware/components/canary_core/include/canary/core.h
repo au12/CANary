@@ -468,7 +468,7 @@ typedef struct {
     bool send_odometer; /* report the odometer to the server; off where something else already does (the phone app) */
     int tz_offset_min; /* local time = UTC + this; kept current by the web UI */
     bool update_check; /* look for a new firmware on GitHub by itself, once a day on Wi-Fi (off unless switched on) */
-    bool debug;          /* detailed logging (trace.c): off unless switched on */
+    bool debug;          /* debug mode (trace.c): off unless switched on */
     int64_t debug_until; /* unix time it switches itself off, 0 = only by hand */
 } cn_config;
 
@@ -711,7 +711,7 @@ typedef struct {
     int head, count;
 } cn_link_stats;
 
-/* ───────────────────────────── detailed logging (trace.c) ───────────────────────────── */
+/* ───────────────────────────── debug mode (trace.c) ───────────────────────────── */
 
 typedef struct {
     bool on;             /* what every cn_trace() checks first */
@@ -960,7 +960,7 @@ void cn_outbox_free(cn_engine *e);
 
 /* ───────────────────────────── trace ───────────────────────────── */
 
-/* One line of the detailed log: "+<ms since start> <category> <text>". Off, it costs one test. Never call it
+/* One line of debug mode's record: "+<ms since start> <category> <text>". Off, it costs one test. Never call it
  * from an interrupt or a radio callback: it takes the engine's lock. */
 #define cn_trace(e, cat, ...) \
     do { \

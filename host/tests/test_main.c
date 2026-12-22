@@ -1504,7 +1504,7 @@ static void test_collecting(void)
 
 static void test_trace(void)
 {
-    g_test = "detailed logging";
+    g_test = "debug mode";
     rig r;
     rig_start(&r, "trace", NULL, 12, true);
     cn_api_resp a;
@@ -1571,7 +1571,13 @@ static void test_trace(void)
     CHECK(!strncmp(body, "+", 1) && strstr(body, "fill line"));
     cn_buf_free(&a.body);
     rig_run(&r, 60 + 700, false);
-    CHECK(!r.e->trace.on && !r.e->cfg.debug && logged(r.e, "Detailed logging switched itself off"));
+    CHECK(!r.e->trace.on && !r.e->cfg.debug && logged(r.e, "Debug mode switched itself off"));
+    /* switched on without saying until when: a week */
+    r.e->cfg.debug = true;
+    r.e->cfg.debug_until = 0;
+    rig_run(&r, 60 + 730, false);
+    int64_t left = r.e->cfg.debug_until - r.e->pf.wall_s(r.e->pf.ctx);
+    CHECK(r.e->trace.on && left > 7 * 86400 - 60 && left <= 7 * 86400);
     rig_stop(&r);
 }
 

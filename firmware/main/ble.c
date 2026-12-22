@@ -457,7 +457,7 @@ bool ble_moving_data(void)
     return false;
 }
 
-/* One line per connected phone for the detailed log. */
+/* One line per connected phone for debug mode. */
 void ble_trace(void)
 {
     for (int i = 0; s_running && i < SLOTS; i++) {

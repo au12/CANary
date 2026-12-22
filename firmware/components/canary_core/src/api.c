@@ -1118,7 +1118,7 @@ static void api_support_file(cn_engine *e, const char *what, cn_api_resp *r)
     } else if (!strcmp(what, "trace")) {
         cn_trace_save(e, true);
         cn_trace_text(e, &r->body);
-        if (!r->body.len) cn_buf_puts(&r->body, "Detailed logging is off and nothing was recorded. Switch it on under Settings > Help and support, "
+        if (!r->body.len) cn_buf_puts(&r->body, "Debug mode is off and nothing was recorded. Switch it on under Settings > Help and support, "
                                                 "repeat what goes wrong, and download this again.\n");
         r->content_type = "text/plain; charset=utf-8";
         snprintf(r->download_name, sizeof(r->download_name), "canary-trace-%s.txt", day);
@@ -1151,7 +1151,7 @@ static void api_support_file(cn_engine *e, const char *what, cn_api_resp *r)
         }
         cn_jw_end_arr(&w);
         cn_buf_free(&log);
-        /* and the end of the detailed log, when it was on */
+        /* and the end of debug mode's record, when it was on */
         cn_trace_save(e, true);
         cn_buf_init(&log);
         cn_trace_text(e, &log);
@@ -1383,7 +1383,7 @@ static bool route(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
         double at = cn_trip_mark(e, note);
         cn_trace(e, "mark", "%s", note[0] ? note : "moment marked");
         if (at < 0 && e->trace.on) {
-            cn_buf_puts(&r->body, "{\"ok\":true,\"at_s\":null}"); /* no drive, but it is in the detailed log */
+            cn_buf_puts(&r->body, "{\"ok\":true,\"at_s\":null}"); /* no drive, but it is in debug mode's record */
         } else if (at < 0) {
             fail(r, 409, "No drive is being recorded right now.");
         } else {
