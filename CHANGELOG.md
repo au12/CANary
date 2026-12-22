@@ -1,5 +1,52 @@
 # Changelog
 
+## v0.8.0 — 2026-12-21
+
+Drives reach Glovebox by themselves, through the phone in your pocket. It collects them over Bluetooth
+while you're in the car and delivers them whenever it's online. CANary needs no Wi-Fi, address or key
+for that. With the Glovebox 0.12 apps; the update itself installs from the app.
+
+### Added
+- **The phone collects the drives.** CANary packs a drive while it records it and the phone copies it as
+  it grows, so nearly all of it is on the phone when the engine stops. The phone goes on where it was
+  after any drop, checks each copy, and delivers it with its own sign-in, with or without the car near.
+- **Up to three phones at once.** Two in one car take different drives. A phone that is connected no
+  longer keeps the others out.
+- **Debug mode** (Settings > Help and support), off unless you switch it on and off again by itself after
+  a week: a detailed record of the radio, the phone link, the uploads, the car's bus and the board,
+  with passwords, keys, network names, addresses and the VIN's last six characters left out. The app
+  collects it over Bluetooth and puts it beside its own. The support bundle has the newest of it.
+- **How the phone link has been doing** (Settings > Phone app): the last connections, how long each
+  lasted and why it ended.
+- **A crash says what it was.** When CANary crashes, or restarts because a part of it stopped, the activity
+  list says why, and the support bundle has where in the code it was, whether debug mode was on or not.
+- **Mark this moment** also works while debug mode is on and no drive is being recorded.
+
+### Changed
+- **The first phone pairs without a code at any time,** not only in the first 15 minutes after CANary
+  starts. Every later phone needs the code, as before.
+- **CANary's own Wi-Fi network makes room for the phone.** Wi-Fi and Bluetooth share one radio. While a
+  phone is connected, the network CANary opens when it knows none is off, and looking for known
+  networks waits until nothing is being copied. (**Always on** still means always on.)
+- **CANary says goodbye** before it sleeps or restarts, so the phone knows the car is off instead of
+  waiting for a timeout.
+
+### Fixed
+- **On some cars no drive ever reached Glovebox through the phone.** The vehicle profile was sent before
+  the drives, and one that failed stopped everything behind it. The Tiguan's is 146 KB and the apps threw
+  away anything over 64 KB, so it failed every time. A profile that can't be sent holds nothing back now.
+- **The phone hung up while a drive was being packed,** which takes the device minutes, and it started
+  over the next time.
+- **A CANary that hung stayed that way until it was unplugged.** The chip's hardware watchdog was only set to
+  print a message. It restarts CANary after a minute now.
+- **An answer that came late was taken for the answer to the next question,** and every one after that was
+  one behind. Requests are numbered now.
+- **A phone that disconnected at the wrong moment could crash CANary:** the request being worked on was
+  freed under it.
+- **Long answers used up the radio's memory,** so the phone's own messages failed in the middle of them.
+- **An update sent by the phone started from the beginning after every drop.** It goes on where it was, and so
+  do downloads such as the support bundle. This works for updating from 0.7.0 too.
+
 ## v0.7.0 — 2026-12-21
 
 Ready for other cars: settings you can find your way around, updates in one tap, and a test that

@@ -5,6 +5,9 @@ Items move up when someone needs them; [say so in an issue](https://github.com/a
 
 ## Shipped
 
+- **0.8.0** Drives by themselves: the phone collects them over Bluetooth while they are recorded and delivers
+  them itself, up to three phones at once, nothing to set up on CANary; every request numbered and every
+  transfer resumed after a drop; debug mode, crash reports and a hardware watchdog that restarts a hung device.
 - **0.7.0** Ready for other cars: Settings laid out like the Glovebox app; updates from GitHub in one
   tap, or through the phone; "Test this car for a profile" and its report; Help and support
   downloads with personal details left out; the tools fixed in the Glovebox app.
@@ -28,9 +31,9 @@ Items move up when someone needs them; [say so in an issue](https://github.com/a
 
 The Tiguan has now recorded thirteen drives (0.3.0 and 0.4.0), and they reshaped the profile. Still to do:
 
-- Confirm on the Tiguan with the next release: every standard reading arrives from the engine, the
-  clock is dated from the phone or Glovebox, drives upload through the phone, the boost and rail
-  pressure checks give verdicts.
+- Confirm on the Tiguan with 0.8: every standard reading arrives from the engine, the clock is dated
+  from the phone or Glovebox, drives reach Glovebox through the phone, the boost and rail pressure
+  checks give verdicts.
 - The Tiguan has no low-side fuel pressure sensor: the engine commands a pressure (11CE, 400 to
   666 kPa) and drives the pump open-loop, and 11C8 answers 0. Its fuel pump effort (11A4) stands in.
   Still open: the knock retard of cylinders 1, 2 and 4 (only 13F4 answers, and it never reads below
