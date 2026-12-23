@@ -110,7 +110,7 @@ jobs:
       - name: The pages work in a browser, at phone and desktop sizes
         if: matrix.os == 'ubuntu-latest'
         run: |
-          build-host/canary-sim --scenario worn --days 1 --port 8097 --state "$RUNNER_TEMP/simA" > "$RUNNER_TEMP/simA.log" 2>&1 &
+          build-host/canary-sim --scenario worn --days 1 --parked 1 --port 8097 --state "$RUNNER_TEMP/simA" > "$RUNNER_TEMP/simA.log" 2>&1 &
           build-host/canary-sim --scenario worn --koeo 1 --speed 4 --port 8098 --state "$RUNNER_TEMP/simK" > "$RUNNER_TEMP/simK.log" 2>&1 &
           npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright-core@1.66.1
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:8097/api/status > /dev/null && curl -sf http://127.0.0.1:8098/api/status > /dev/null && break; sleep 1; done

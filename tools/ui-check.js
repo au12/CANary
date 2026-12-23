@@ -5,7 +5,7 @@
  * downloads in a browser and inside the Glovebox app (in parts, through a stand-in for the app's
  * bridge), the update flow, "Test this car for a profile", and the tools for profile makers.
  *
- *   build-host/canary-sim --scenario worn --days 1 --port 8097 --state /tmp/simA &
+ *   build-host/canary-sim --scenario worn --days 1 --parked 1 --port 8097 --state /tmp/simA &
  *   build-host/canary-sim --scenario worn --koeo 1 --speed 4 --port 8098 --state /tmp/simK &
  *   node tools/ui-check.js --parked http://127.0.0.1:8097 --koeo http://127.0.0.1:8098 [--screens DIR]
  *

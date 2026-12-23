@@ -4,7 +4,7 @@
  *              [--state DIR] [--profiles DIR] [--web DIR] [--minutes 12] [--koeo 1]
  *   --koeo 1 leaves the ignition on with the engine off (for trying "Test this car for a profile").
  *              [--wifi home|always|never] [--fast-forward SECONDS]
- *              [--days N] [--tz MINUTES] [--wear PERCENT_PER_DAY]
+ *              [--days N [--parked 1]] [--tz MINUTES] [--wear PERCENT_PER_DAY]
  *              [--glovebox URL --vehicle N [--key KEY]]
  *              [--device ID] [--vin VIN|none] [--odometer KM] [--unplugged 1]
  *              [--link PORT [--link-mtu 247] [--link-kbps N] [--link-latency MS] [--link-drop SECONDS] [--link-stall MS]]
@@ -15,13 +15,16 @@
  * --vin, --odometer and --unplugged 1 move the device: started again with the same --state, it was unplugged
  * and is in another car now, or in the same one.
  * --days N does the same for N days of ordinary use (weekday commutes, errands, a motorway trip
- * at the weekend), with the car's faults growing by --wear percent a day.
+ * at the weekend), with the car's faults growing by --wear percent a day. The car keeps to the clock, so at
+ * ten past five on a weekday it is on its way home; with --parked 1 it is the middle of its night instead,
+ * whatever the time, and it stays parked for hours.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "host_platform.h"
 #include "simelm.h"
 #include "link_server.h"
 
+#include <math.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -100,7 +103,7 @@ int main(int argc, char **argv)
 {
     signal(SIGPIPE, SIG_IGN); /* a server that hangs up mid-upload must not end the simulator */
     const char *state = "/tmp/canary-sim", *profiles = "profiles", *web = "firmware/web", *scenario = "worn";
-    int port = 8088, minutes = 12, tz_min = 0, vehicle = 0, koeo = 0;
+    int port = 8088, minutes = 12, tz_min = 0, vehicle = 0, koeo = 0, parked = 0;
     const char *glovebox = NULL, *key = NULL, *vin = NULL, *device = "canary-51m0a7";
     double speed = 1, ff = 0, days = 0, wear = 0, odometer = 0;
     bool unplugged = false;
@@ -134,6 +137,7 @@ int main(int argc, char **argv)
         else if (!strcmp(k, "--odometer")) odometer = atof(v);
         else if (!strcmp(k, "--unplugged")) unplugged = atoi(v) != 0;
         else if (!strcmp(k, "--koeo")) koeo = atoi(v);
+        else if (!strcmp(k, "--parked")) parked = atoi(v);
         else if (!strcmp(k, "--dongle")) dongle = atoi(v);
         else if (!strcmp(k, "--bus")) ec.legacy = atoi(v);
         else if (!strcmp(k, "--link")) lo.port = atoi(v);
@@ -180,9 +184,11 @@ int main(int argc, char **argv)
     if (koeo) {
         static const simcar_seg parked_on[] = {{5, -1, 0, false}, {7 * 86400, 0, 0, true}};
         simcar_script(car, parked_on, 2, false);
-    } else if (days > 0)
-        simcar_script_daily(car, (double)(start_wall + tz_min * 60));
-    else
+    } else if (days > 0) {
+        double local = (double)(start_wall + tz_min * 60);
+        if (parked) local += 2 * 3600 - fmod(local + ff, 86400); /* two at night when the history is done */
+        simcar_script_daily(car, local);
+    } else
         simcar_script_commute(car, minutes, true);
     g_h = host_platform_create(car, state, ff > 0);
     if (ff > 0) {

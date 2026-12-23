@@ -31,6 +31,7 @@ Then open `http://localhost:8088`.
 | --- | --- |
 | `--scenario healthy\|worn\|generic` | A car with nothing wrong; one with a boost leak, a lean idle, one knocking cylinder and learned cam offsets; or a non-Volkswagen that answers only standard OBD-II on 29-bit identifiers |
 | `--days N` | Replay N days of ordinary use flat out before serving, ending now: weekday commutes, errands, a motorway trip at the weekend |
+| `--parked 1` | With `--days`, the car stays parked when the history is done, whatever the time of day. Without it the car keeps to the clock and may be on its way to work |
 | `--wear PERCENT` | With `--days`, the faults grow by this much a day, so trends have something to show |
 | `--fast-forward SECONDS` | Replay that much of a looping commute instead |
 | `--minutes N` | Length of the looping commute (default 12) |
@@ -205,7 +206,7 @@ connection that keeps dropping, too), testing a car for a profile and the profil
 retakes the README's Settings pictures.
 
 ```
-build-host/canary-sim --scenario worn --days 1 --port 8097 --state /tmp/simA &
+build-host/canary-sim --scenario worn --days 1 --parked 1 --port 8097 --state /tmp/simA &
 build-host/canary-sim --scenario worn --koeo 1 --speed 4 --port 8098 --state /tmp/simK &
 curl -X POST http://127.0.0.1:8098/api/wake
 node tools/ui-check.js            # needs playwright-core and Chrome
