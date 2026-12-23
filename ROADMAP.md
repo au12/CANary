@@ -5,6 +5,8 @@ Items move up when someone needs them; [say so in an issue](https://github.com/a
 
 ## Shipped
 
+- **0.10.0** A CANary belongs to its car: the VIN read at every start, being moved noticed, drives and settings kept by VIN; one
+  phone at a time with a clean way to take over; the drive notes whose phone was along; the vehicle number no longer needed.
 - **0.9.0** Any OBD dongle: the engine runs in both phone apps and reads the car through an ELM327 dongle; a read schedule for
   slow connections; cars from before CAN; "Test an OBD dongle" for the ones nobody has tried, and a list of known ones.
 - **0.8.1** Out of the restart loop: CANary's own memory comes from the external chip, the profile list is made
@@ -45,6 +47,9 @@ don't.
 - **Wi-Fi dongles for whole drives,** if Android can keep one network for the dongle without losing the others.
 
 ## 2. The first real drive
+
+- **Two CANarys, two phones.** Each car has its own now, and either phone may come along: watch that the second phone stays off,
+  and that "Use this phone instead" works while driving.
 
 The Tiguan has now recorded thirteen drives (0.3.0 and 0.4.0), and they reshaped the profile. Still to do:
 

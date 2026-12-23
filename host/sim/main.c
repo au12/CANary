@@ -6,10 +6,14 @@
  *              [--wifi home|always|never] [--fast-forward SECONDS]
  *              [--days N] [--tz MINUTES] [--wear PERCENT_PER_DAY]
  *              [--glovebox URL --vehicle N [--key KEY]]
+ *              [--device ID] [--vin VIN|none] [--odometer KM] [--unplugged 1]
  *              [--link PORT [--link-mtu 247] [--link-kbps N] [--link-latency MS] [--link-drop SECONDS] [--link-stall MS]]
  *   --link serves the phone link on a TCP port, as slow and as unreliable as asked (link_server.c).
  *
  * --fast-forward runs that much history flat out before serving, ending at the present moment.
+ * --device ID is another CANary than the usual one, with drives of its own.
+ * --vin, --odometer and --unplugged 1 move the device: started again with the same --state, it was unplugged
+ * and is in another car now, or in the same one.
  * --days N does the same for N days of ordinary use (weekday commutes, errands, a motorway trip
  * at the weekend), with the car's faults growing by --wear percent a day.
  *
@@ -30,6 +34,12 @@ int http_serve(cn_engine *e, const char *web_dir, int port);
 static host_platform *g_h;
 static cn_engine *g_e;
 static const char *g_wifi = "home";
+
+static bool was_unplugged(void *ctx)
+{
+    (void)ctx;
+    return true;
+}
 
 static void *vehicle_thread(void *arg)
 {
@@ -91,8 +101,10 @@ int main(int argc, char **argv)
     signal(SIGPIPE, SIG_IGN); /* a server that hangs up mid-upload must not end the simulator */
     const char *state = "/tmp/canary-sim", *profiles = "profiles", *web = "firmware/web", *scenario = "worn";
     int port = 8088, minutes = 12, tz_min = 0, vehicle = 0, koeo = 0;
-    const char *glovebox = NULL, *key = NULL;
-    double speed = 1, ff = 0, days = 0, wear = 0;
+    const char *glovebox = NULL, *key = NULL, *vin = NULL, *device = "canary-51m0a7";
+    double speed = 1, ff = 0, days = 0, wear = 0, odometer = 0;
+    bool unplugged = false;
+    uint32_t seed = 0;
     link_opts lo = {.mtu = 247};
     int dongle = -1; /* read the car through a simulated ELM327 dongle this many ms away, like the phone apps do */
     static simelm_cfg ec;
@@ -114,6 +126,13 @@ int main(int argc, char **argv)
         else if (!strcmp(k, "--glovebox")) glovebox = v;
         else if (!strcmp(k, "--vehicle")) vehicle = atoi(v);
         else if (!strcmp(k, "--key")) key = v;
+        else if (!strcmp(k, "--device")) {
+            device = v;
+            for (const char *c = v; *c; c++) seed = seed * 31 + (unsigned char)*c;
+        }
+        else if (!strcmp(k, "--vin")) vin = v;
+        else if (!strcmp(k, "--odometer")) odometer = atof(v);
+        else if (!strcmp(k, "--unplugged")) unplugged = atoi(v) != 0;
         else if (!strcmp(k, "--koeo")) koeo = atoi(v);
         else if (!strcmp(k, "--dongle")) dongle = atoi(v);
         else if (!strcmp(k, "--bus")) ec.legacy = atoi(v);
@@ -151,6 +170,9 @@ int main(int argc, char **argv)
         cfg.no_uds = true;
         cfg.vin = "1HGCM82633A004352";
     }
+    if (vin && !strcmp(vin, "none")) cfg.no_vin = true;
+    else if (vin) cfg.vin = vin;
+    if (odometer > 0) cfg.odometer_km = odometer;
     cfg.wear_per_day = wear / 100.0;
     cn_mkdirs(state);
     simcar *car = simcar_create(&cfg);
@@ -173,7 +195,9 @@ int main(int argc, char **argv)
         cn_elm_init(&elm, &io);
         g_h->pf.elm = &elm;
     }
-    g_e = cn_engine_create(&g_h->pf, host_profile_loader, (void *)profiles, "canary-51m0a7", "simulator");
+    g_h->rng += seed;
+    if (unplugged) g_h->pf.lost_power = was_unplugged;
+    g_e = cn_engine_create(&g_h->pf, host_profile_loader, (void *)profiles, device, "simulator");
     if (!g_e) return 1;
     g_h->engine = g_e;
     if (tz_min) g_e->cfg.tz_offset_min = tz_min;

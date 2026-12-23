@@ -24,13 +24,35 @@ key or car set for it.
 4. Once Glovebox has a drive, the phone tells CANary, which then only keeps it for as long as its own
    setting says.
 
-Up to three phones can be connected at once, and two in one car take different drives. With a Wi-Fi
-network it knows in range, CANary also sends its drives itself, as it always could; whichever comes
-first counts. A drive a phone holds but doesn't deliver goes another way: over CANary's own Wi-Fi
-after half an hour, through another phone after a day.
+With a Wi-Fi network it knows in range, CANary also sends its drives itself, as it always could;
+whichever comes first counts. A drive a phone holds but doesn't deliver goes another way: over
+CANary's own Wi-Fi after half an hour, through another phone after a day.
 
 A vehicle profile that Glovebox won't take, or that doesn't arrive, never holds back the drives.
 (Up to 0.7.0 it did: a profile too big for the app's link stopped every drive behind it.)
+
+## One phone at a time
+
+From 0.10.0 one phone has CANary at a time, for as long as it stays: the first that connects. When two
+people with paired phones get into a car, the second phone is told who has CANary and hangs up. It
+doesn't stay connected and it copies nothing, so no drive is sent twice and the radio serves one phone.
+
+- **Gone for less than a minute keeps the place.** A dead spot or a phone that restarts its Bluetooth
+  carries on where it was. After a minute without it, whoever asks next has CANary.
+- **"Use this phone instead"** in the app takes CANary over at once. The other phone is told so, and what
+  it had copied so far stays good: a drive is copied by position, and the new phone starts with what it
+  lacks.
+- **The drive notes the phone** (`!… phone` in the [recording](log-format.md#events)), and its summary
+  names the one that was there longest. Glovebox knows whose phone it is, and so who was along.
+- A phone that switches Bluetooth or its connection to CANary off on purpose says so
+  (`POST /api/link/leave`), and the next one needn't wait the minute.
+
+CANary keeps eight phones paired; when a ninth comes, the one that hasn't been here for longest has to
+pair again.
+
+An app from before Glovebox 0.14 doesn't know any of this. It gets the same goodbye as when CANary goes
+to sleep, stays away for a while and then tries again; one that stays anyway is hung up on after three
+seconds. Until 0.9 up to three phones stayed connected and shared the drives out among themselves.
 
 ## Pairing
 
@@ -39,8 +61,8 @@ A vehicle profile that Glovebox won't take, or that doesn't arrive, never holds 
 - **Any later phone needs the 6-digit code** from the device's page, **Settings > Phone app**. A phone
   signed in to Glovebox gets it from there by itself once CANary has checked in.
 - On first contact the phone sends the code (or `setup`) and a random key of its own; afterwards it
-  signs in with the key. The device keeps the last four phones. Five wrong codes in a row lock pairing
-  for a minute.
+  signs in with the key. The device keeps the eight phones used last. Five wrong codes in a row lock
+  pairing for a minute.
 - **New code, and forget paired phones** makes a new code and signs every phone out. After that even
   the first phone needs the code, until CANary restarts.
 - Underneath, the Bluetooth link is encrypted and bonded (LE Secure Connections). Phones may show a
@@ -70,15 +92,20 @@ resources" and has to be sent again.
 | `p` | device → phone | `ok <device id>\n<device name>`, or `no <reason>` |
 | `Q` | phone → device | An API request: `<number>\n<method>\n<path>\n<query>\n\n<body>` (the paths of [device-api.md](device-api.md)) |
 | `q` | device → phone | Its reply: `<number>\n<status>\n<content type>\n\n<body>` |
-| `E` | device → phone | Something changed, a JSON object. `{"ev":"changed","rev":N,"car":"off","driving":false,"waiting":N}`: look at `/api/outbox` again. `{"ev":"bye","why":"sleep"}` or `"restart"`: the connection is about to end. |
+| `E` | device → phone | Something changed, a JSON object. `{"ev":"changed","rev":N,"car":"off","driving":false,"waiting":N}`: look at `/api/outbox` again. `{"ev":"bye","why":"sleep"}` or `"restart"`: the connection is about to end. `{"ev":"bye","why":"taken","by":"iPhone 7c1"}`: another phone has CANary; hang up. |
 | `N` | device → phone | Findings that turned critical during the current drive, each sent once per drive: a JSON array of `{trip, id, title, headline, text}`. The app alerts once, with sound. |
 
-Until a phone has signed in, everything but `P` is answered with `p no …`.
+Until a phone has signed in, everything but `P` is answered with `p no …`. Pairing works while another
+phone has CANary; only what comes after it has to wait.
 
 Right after signing in, the phone says hello: `POST /api/link/hello` with
 `{"phone":"Pixel 9 3f2","app":"0.12.0","os":"android","courier":true}`. The reply says what the device
-can do: `{"ok":true,"v":2,"features":["ids","courier","events","trace"],"device":"canary-51m0a7","name":"CANary","fw":"0.8.0","boot":12,"uptime_s":340,"mtu":247,"debug":false}`.
-A device from before 0.8.0 answers `404`, and the phone then works the old way, below. `phone` is what
+can do: `{"ok":true,"v":2,"features":["ids","courier","events","trace","one-phone"],"seat":{"yours":true},"device":"canary-51m0a7","name":"CANary","fw":"0.10.0","boot":12,"uptime_s":340,"mtu":247,"debug":false}`.
+When another phone has CANary, `seat` is `{"yours":false,"phone":"iPhone 7c1","here":true,"wait_s":120}`:
+who has it, whether it is connected right now, and when to ask again. Hang up then. `"take":true` in the
+hello takes CANary over; only send it when the phone's owner asked for it. Without the seat every other
+request is answered with `423` and `{"ok":false,"code":"taken","seat":{…}}`.
+A device from before 0.10.0 has no `one-phone` among its features and sends no `seat`; one from before 0.8.0 answers `404`, and the phone then works the old way, below. `phone` is what
 CANary calls the phone in its lists (23 characters at most); it should be different for every phone.
 
 The number is what makes the link dependable. Several requests can be under way, and an answer that
@@ -98,6 +125,7 @@ refused with `413`; ask for it in parts instead (`?offset=N&length=M`, see
 | `GET /api/checkin` | The check-in to deliver |
 | `GET /api/profile` | The vehicle profile, when Glovebox asks for it |
 | `POST /api/time` | CANary's clock, from the phone |
+| `POST /api/link/leave` | "I'm going, on purpose": the next phone needn't wait a minute |
 
 They are described in [device-api.md](device-api.md#collecting-drives).
 

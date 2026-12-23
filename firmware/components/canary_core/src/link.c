@@ -27,8 +27,14 @@
  * waiting is taken for the answer to its next question, and every answer after that is one behind.
  *
  * Nothing but 'P' is accepted until the phone has signed in with the device's pairing code or a key
- * it was given before. The phone keeps that key; the device keeps up to four.
+ * it was given before. The phone keeps that key; the device keeps the eight used last.
+ *
+ * One phone at a time (from 0.10): the first that signs in has CANary to itself until it has been gone for
+ * a minute. Another one is told who has it, leaves, and asks again later; its owner can also take CANary
+ * over. Until 0.9 up to three stayed connected and shared the drives out between them, which kept the radio
+ * busy with all of them for a whole drive and left nobody sure which phone had what.
  */
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,12 +45,15 @@
 
 #define MAX_MSG (64 * 1024 + 512) /* the largest message either side accepts */
 #define KV_KEYS "link_keys"
-#define MAX_KEYS 4
+#define MAX_KEYS 8  /* as many as the radio keeps bonds for (CONFIG_BT_NIMBLE_MAX_BONDS) */
+#define TURNED_LEAVE_MS 3000 /* a phone that was told another one has CANary gets this long to hang up by itself */
+#define ASK_AGAIN_MS 120000  /* and is asked to come back after this, while the other one is there */
 
 static void lock(cn_engine *e) { if (e->pf.lock) e->pf.lock(e->pf.ctx); }
 static void unlock(cn_engine *e) { if (e->pf.unlock) e->pf.unlock(e->pf.ctx); }
 
 static int64_t now_ms(cn_engine *e) { return e->pf.mono_ms(e->pf.ctx); }
+static int64_t stamp(cn_engine *e) { return now_ms(e) ? now_ms(e) : 1; } /* where 0 means "no" */
 
 void cn_link_init(cn_link *l, cn_engine *e, int (*tx)(void *ctx, const uint8_t *data, int len), void *tx_ctx)
 {
@@ -86,6 +95,92 @@ static void collectors(cn_engine *e, int by)
     unlock(e);
 }
 
+/* ───────────── one phone at a time ───────────── */
+
+static bool has_seat(const cn_link *l) { return l->authed && l->e->seat.link == l; }
+
+/* Gone for less than a minute: a dead spot, a phone that restarts its Bluetooth. Its place is kept. */
+static bool seat_kept(const cn_engine *e, int64_t now)
+{
+    return e->seat.who && !e->seat.link && !e->phones_forgotten && now - e->seat.lost_ms < CN_SEAT_KEPT_MS;
+}
+
+bool cn_seat_taken(const cn_engine *e)
+{
+    return e->seat.local || e->seat.link || seat_kept(e, e->pf.mono_ms(e->pf.ctx));
+}
+
+void cn_seat_local(cn_engine *e, const char *phone)
+{
+    lock(e);
+    e->seat.local = true;
+    e->seat.who = 1;
+    cn_strlcpy(e->seat.phone, phone ? phone : "", sizeof(e->seat.phone));
+    cn_utf8_clean(e->seat.phone);
+    cn_trip_phone(e);
+    unlock(e);
+}
+
+/* Gives the phone on this link the seat, if it may have it: nobody has it, it had it itself a moment ago, or its
+ * owner takes it (engine lock held). */
+static bool seat_ask(cn_link *l, bool take)
+{
+    cn_engine *e = l->e;
+    cn_seat *s = &e->seat;
+    int64_t now = now_ms(e);
+    if (has_seat(l)) return true;
+    bool mine = !s->local && s->who == l->who;
+    if (s->local || (!mine && !take && (s->link || seat_kept(e, now)))) {
+        if (!l->turned_ms) {
+            l->turned_ms = stamp(e);
+            s->turned++;
+            cn_trace(e, "link", "turned away: %s has CANary", s->phone[0] ? s->phone : "another phone");
+        }
+        return false;
+    }
+    if (!mine) {
+        if (s->who) s->changes++;
+        s->phone[0] = 0;
+        s->since_ms = now;
+    }
+    s->who = l->who;
+    s->link = l; /* a connection of the same phone from before notices by itself (cn_link_poll) */
+    s->lost_ms = 0;
+    l->seated = true;
+    l->turned_ms = 0;
+    return true;
+}
+
+/* It lets go: the next phone need not wait (engine lock held). */
+static void seat_leave(cn_link *l)
+{
+    if (l->e->seat.link == l) memset(&l->e->seat, 0, offsetof(cn_seat, changes));
+    l->seated = false;
+    l->turned_ms = stamp(l->e);
+}
+
+static void seat_json(cn_link *l, cn_jw *w)
+{
+    const cn_seat *s = &l->e->seat;
+    int64_t now = now_ms(l->e), kept = CN_SEAT_KEPT_MS - (now - s->lost_ms);
+    bool yours = has_seat(l);
+    cn_jw_key(w, "seat");
+    cn_jw_obj(w);
+    cn_jw_kbool(w, "yours", yours);
+    if (!yours) {
+        cn_jw_kstr(w, "phone", s->phone);
+        cn_jw_kbool(w, "here", s->link != NULL || s->local);
+        cn_jw_kint(w, "wait_s", (s->link || s->local ? ASK_AGAIN_MS : kept > 0 ? kept + 999 : 0) / 1000);
+    }
+    cn_jw_end_obj(w);
+}
+
+/* It was told that another phone has CANary and stays anyway (an app from before 0.14), or CANary was taken from it. */
+bool cn_link_unwanted(const cn_link *l)
+{
+    return l->connected && l->authed && l->turned_ms && l->e->seat.link != l && now_ms(l->e) - l->turned_ms > TURNED_LEAVE_MS;
+}
+
 void cn_link_connected(cn_link *l, int mtu)
 {
     l->connected = true;
@@ -96,6 +191,9 @@ void cn_link_connected(cn_link *l, int mtu)
     l->broken = false;
     l->v2 = l->courier = false;
     l->phone[0] = l->app[0] = l->os[0] = 0;
+    l->who = 0;
+    l->seated = l->said_bye = false;
+    l->turned_ms = 0;
     l->told_rev = l->e->outbox.rev - 1;
     l->told_vs = -1;
     session_start(l);
@@ -113,6 +211,14 @@ void cn_link_disconnected(cn_link *l, int reason)
     cn_trace(l->e, "link", "disconnected reason=%d after=%us phone=%s rx=%u tx=%u reqs=%u", reason, s ? (unsigned)s->secs : 0u, l->phone[0] ? l->phone : "?",
              s ? (unsigned)s->rx : 0u, s ? (unsigned)s->tx : 0u, s ? (unsigned)s->reqs : 0u);
     if (l->courier) collectors(l->e, -1);
+    lock(l->e);
+    if (l->e->seat.link == l) {
+        l->e->seat.link = NULL;
+        l->e->seat.lost_ms = now_ms(l->e);
+    }
+    unlock(l->e);
+    l->seated = false;
+    l->turned_ms = 0;
     l->connected = false;
     l->authed = false;
     l->v2 = l->courier = false;
@@ -174,12 +280,15 @@ static bool key_ok(const char *k)
     return true;
 }
 
-/* The keys are stored one per line, newest first. */
-static bool known_key(cn_engine *e, const char *key)
+/* The keys are stored one per line, the one used last first: when there are too many, the phone that has not been
+ * here for longest is forgotten. *first: it is at the front already. */
+static bool known_key(cn_engine *e, const char *key, bool *first)
 {
     char *all = e->pf.kv_load ? e->pf.kv_load(e->pf.ctx, KV_KEYS) : NULL;
     bool found = false;
+    *first = true;
     for (char *line = all; line && *line && !found;) {
+        if (line != all) *first = false;
         char *nl = strchr(line, '\n');
         size_t n = nl ? (size_t)(nl - line) : strlen(line);
         found = n == strlen(key) && cn_ct_equal(line, key, n);
@@ -214,7 +323,7 @@ static void remember_key(cn_engine *e, const char *key)
 
 void cn_link_forget_phones(cn_engine *e)
 {
-    e->phones_forgotten = true;
+    e->phones_forgotten = true; /* which also ends any place kept for one of them */
     if (e->pf.kv_save) e->pf.kv_save(e->pf.ctx, KV_KEYS, "");
 }
 
@@ -254,8 +363,12 @@ static void handle_pair(cn_link *l, char *p, size_t len)
     bool ok = false;
     const char *why = "wrong pairing code";
     lock(e);
+    const char *with = NULL; /* the key it signed in with */
     if (!strncmp(p, "key ", 4)) {
-        ok = key_ok(p + 4) && known_key(e, p + 4);
+        bool first;
+        with = p + 4;
+        ok = key_ok(with) && known_key(e, with, &first);
+        if (ok && !first) remember_key(e, with);
         if (!ok) why = "this phone isn't paired; pair it again with the code";
     } else if (!strncmp(p, "code ", 5)) {
         char *nl = strchr(p, '\n');
@@ -268,6 +381,7 @@ static void handle_pair(cn_link *l, char *p, size_t len)
             why = "bad key";
         } else if (strlen(p + 5) == 6 && cn_ct_equal(p + 5, e->link_code, 6) && e->link_code[0]) {
             remember_key(e, key);
+            with = key;
             ok = true;
             l->code_fails = 0;
             cn_log(e, 'i', "phone paired over Bluetooth");
@@ -289,6 +403,7 @@ static void handle_pair(cn_link *l, char *p, size_t len)
             why = "the paired phones were just forgotten; pair with the code from CANary's page, or restart CANary";
         } else {
             remember_key(e, key);
+            with = key;
             ok = true;
             l->code_fails = 0;
             cn_log(e, 'i', "first phone paired over Bluetooth (no code needed during setup)");
@@ -300,10 +415,15 @@ static void handle_pair(cn_link *l, char *p, size_t len)
     else e->link.refused++;
     cn_link_session *s = session(l);
     if (ok && s) s->stage = 2;
+    if (!ok && e->seat.link == l) seat_leave(l);
+    l->authed = ok;
+    if (ok) {
+        l->who = cn_fnv1a(with, strlen(with), 0) | 1u;
+        seat_ask(l, false); /* its hello says whether it got it */
+    }
     unlock(e);
     if (l->courier && !ok) collectors(e, -1);
     if (!ok) l->courier = l->v2 = false;
-    l->authed = ok;
     cn_trace(e, "link", "sign-in %s%s%s", ok ? "ok" : "refused", ok ? "" : ": ", ok ? "" : why);
     if (ok) send_msg(l, 'p', reply, strlen(reply));
     else {
@@ -341,21 +461,33 @@ static void hello(cn_link *l, const char *body, cn_buf *out)
     cn_utf8_clean(l->app);
     cn_utf8_clean(l->os);
     bool courier = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(d, "courier"));
+    bool take = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(d, "take")); /* "Use this phone instead" */
     cJSON_Delete(d);
     l->v2 = true;
-    if (courier != l->courier) collectors(e, courier ? 1 : -1);
-    l->courier = courier;
     lock(e);
+    char before[24];
+    bool someone = cn_seat_taken(e) && e->seat.who != l->who;
+    cn_strlcpy(before, e->seat.phone, sizeof(before));
+    bool yours = seat_ask(l, take);
+    courier = courier && yours;
     cn_link_session *s = session(l);
     if (s) {
-        s->stage = 3;
+        s->stage = yours ? 3 : 4;
         cn_strlcpy(s->phone, l->phone, sizeof(s->phone));
     }
-    cn_strlcpy(e->outbox.phone, l->phone, sizeof(e->outbox.phone));
+    if (yours) {
+        cn_strlcpy(e->seat.phone, l->phone, sizeof(e->seat.phone));
+        cn_strlcpy(e->outbox.phone, l->phone, sizeof(e->outbox.phone));
+        cn_trip_phone(e);
+    }
     unlock(e);
+    if (courier != l->courier) collectors(e, courier ? 1 : -1);
+    l->courier = courier;
     if (courier) cn_outbox_want(e);
-    cn_log(e, 'i', "%s connected over Bluetooth%s", l->phone[0] ? l->phone : "Phone app", courier ? "; it collects the drives" : "");
-    cn_trace(e, "link", "hello phone=%s app=%s os=%s courier=%d", l->phone, l->app, l->os, courier);
+    const char *name = l->phone[0] ? l->phone : "Phone app";
+    if (yours && someone) cn_log(e, 'i', "%s took over from %s", name, before[0] ? before : "another phone");
+    else if (yours) cn_log(e, 'i', "%s connected over Bluetooth%s", name, courier ? "; it collects the drives" : "");
+    cn_trace(e, "link", "hello phone=%s app=%s os=%s courier=%d take=%d seat=%s", l->phone, l->app, l->os, courier, take, yours ? "yours" : "taken");
     cn_jw w;
     cn_jw_init(&w, out);
     cn_jw_obj(&w);
@@ -367,7 +499,11 @@ static void hello(cn_link *l, const char *body, cn_buf *out)
     cn_jw_str(&w, "courier");
     cn_jw_str(&w, "events");
     cn_jw_str(&w, "trace");
+    cn_jw_str(&w, "one-phone");
     cn_jw_end_arr(&w);
+    lock(e);
+    seat_json(l, &w);
+    unlock(e);
     cn_jw_kstr(&w, "device", e->device_id);
     cn_jw_kstr(&w, "name", e->cfg.device_name);
     cn_jw_kstr(&w, "fw", CN_FW_VERSION);
@@ -405,6 +541,26 @@ static void handle_api(cn_link *l, char *p, size_t len, const char *id)
     if (!strcmp(path, "/api/link/hello") && !strcmp(method, "POST")) {
         cn_buf_puts(&out, "200\napplication/json\n\n");
         hello(l, req.body, &out);
+    } else if (!strcmp(path, "/api/link/leave") && !strcmp(method, "POST")) {
+        lock(l->e);
+        seat_leave(l);
+        unlock(l->e);
+        if (l->courier) collectors(l->e, -1);
+        l->courier = false;
+        cn_buf_puts(&out, "200\napplication/json\n\n{\"ok\":true}");
+    } else if (!has_seat(l)) {
+        status = 423;
+        cn_jw w;
+        cn_buf_puts(&out, "423\napplication/json\n\n");
+        cn_jw_init(&w, &out);
+        cn_jw_obj(&w);
+        cn_jw_kbool(&w, "ok", false);
+        cn_jw_kstr(&w, "code", "taken");
+        cn_jw_kstr(&w, "error", "Another phone has CANary right now. It talks to one phone at a time.");
+        lock(l->e);
+        seat_json(l, &w);
+        unlock(l->e);
+        cn_jw_end_obj(&w);
     } else if (!cn_api_handle(l->e, &req, &resp)) {
         status = 404;
         cn_buf_puts(&out, "404\napplication/json\n\n");
@@ -492,7 +648,7 @@ static void handle_relay_reply(cn_link *l, char *p, size_t len)
 
 bool cn_link_can_relay(const cn_link *l)
 {
-    return l && l->connected && l->authed && !l->courier;
+    return l && l->connected && has_seat(l) && !l->courier;
 }
 
 int cn_link_http(cn_link *l, const cn_http_req *req, cn_http_resp *resp)
@@ -564,8 +720,32 @@ static void tell_changes(cn_link *l)
 void cn_link_poll(cn_link *l)
 {
     if (!l->connected || !l->authed) return;
-    tell_changes(l);
     cn_engine *e = l->e;
+    if (!has_seat(l)) {
+        if (l->seated) { /* taken over by another phone, or by this one on a newer connection */
+            l->seated = false;
+            l->turned_ms = stamp(e);
+            if (l->courier) collectors(e, -1);
+            l->courier = false;
+        }
+        if (l->turned_ms && !l->said_bye && e->seat.who != l->who) {
+            /* an app from before 0.14 takes this for CANary going to sleep and stays away for a while, too */
+            cn_buf b;
+            cn_buf_init(&b);
+            cn_jw w;
+            cn_jw_init(&w, &b);
+            cn_jw_obj(&w);
+            cn_jw_kstr(&w, "ev", "bye");
+            cn_jw_kstr(&w, "why", "taken");
+            cn_jw_kstr(&w, "by", e->seat.phone);
+            cn_jw_end_obj(&w);
+            l->said_bye = true;
+            if (b.p) cn_link_event(l, b.p);
+            cn_buf_free(&b);
+        }
+        return;
+    }
+    tell_changes(l);
     cn_buf b;
     cn_buf_init(&b);
     cn_jw w;

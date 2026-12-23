@@ -8,6 +8,7 @@
 #include "esp_http_client.h"
 #include "esp_log.h"
 #include "esp_random.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -188,6 +189,8 @@ static const char *p_data_dir(void *ctx) { return store_dir(); }
 static int p_storage_info(void *ctx, uint64_t *total, uint64_t *free_bytes) { return store_info(total, free_bytes); }
 static const char *p_storage_kind(void *ctx) { return store_kind(); }
 static uint32_t p_random(void *ctx) { return esp_random(); }
+/* Waking from sleep and every restart of its own have another reason. */
+static bool p_lost_power(void *ctx) { return esp_reset_reason() == ESP_RST_POWERON; }
 
 /* ───────────── HTTP client ───────────── */
 
@@ -271,5 +274,5 @@ void plat_fill(cn_platform *pf)
     *pf = (cn_platform){.mono_ms = p_mono, .wall_s = p_wall, .set_wall_s = p_set_wall, .rel_s = p_rel, .delay_ms = p_delay, .can_open = p_can_open,
                         .can_close = p_can_close, .can_send = p_can_send, .can_recv = p_can_recv, .vbat = p_vbat, .http = p_http,
                         .kv_load = p_kv_load, .kv_save = p_kv_save, .lock = p_lock, .unlock = p_unlock, .data_dir = p_data_dir,
-                        .storage_info = p_storage_info, .storage_kind = p_storage_kind, .random32 = p_random, .api = fw_api};
+                        .storage_info = p_storage_info, .storage_kind = p_storage_kind, .random32 = p_random, .api = fw_api, .lost_power = p_lost_power};
 }

@@ -1,6 +1,6 @@
 /* canary-elm: the simulated car behind a simulated OBD dongle, on a TCP port, the way Wi-Fi dongles are reached.
  * For trying the phone apps' dongle code without a car: on a phone, by hand (telnet, nc), and in the tests.
- *   canary-elm --port 35000 --scenario bmw --latency 60 --minutes 12 [--bus 1..5] [--clone 1] [--parked 1] [--speed 4]
+ *   canary-elm --port 35000 --scenario bmw --latency 60 --minutes 12 [--bus 1..5] [--clone 1] [--parked 1] [--speed 4] [--vin VIN]
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "simelm.h"
 
@@ -19,7 +19,7 @@ int main(int argc, char **argv)
     signal(SIGPIPE, SIG_IGN);
     int port = 35000, minutes = 12, parked = 0, clone = 0;
     double speed = 1;
-    const char *scenario = "worn";
+    const char *scenario = "worn", *vin = NULL;
     simelm_cfg ec = {0};
     simcar_cfg cfg = {0};
     for (int i = 1; i + 1 < argc; i += 2) {
@@ -32,6 +32,7 @@ int main(int argc, char **argv)
         else if (!strcmp(k, "--clone")) clone = atoi(v);
         else if (!strcmp(k, "--parked")) parked = atoi(v);
         else if (!strcmp(k, "--speed")) speed = atof(v);
+        else if (!strcmp(k, "--vin")) vin = v;
     }
     if (clone) {
         ec.id = "ELM327 v2.1";
@@ -52,6 +53,7 @@ int main(int argc, char **argv)
         cfg.no_uds = true;
         cfg.vin = "1D4GP00R55B112345";
     }
+    if (vin) cfg.vin = vin;
     simcar *car = simcar_create(&cfg);
     static const simcar_seg on[] = {{1, -1, 0, false}, {7 * 86400, 0, 0, true}};
     if (parked)

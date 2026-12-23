@@ -400,6 +400,12 @@ typedef struct {
     bool got_packed;  /* a chunk came with enc=cnz */
     int profile_fails; /* 1: the profile is turned down, 2: whoever carries it throws it away and says nothing */
     long raw_size;    /* from the packed upload's query */
+    char last_chunk_url[500];
+    int vehicle_id;   /* the check-in's answer names this car; 0 = says nothing, like a server from before 0.14 */
+    bool by_vin;      /* says it goes by the VIN (Glovebox 0.14) */
+    char away_id[40]; /* this drive is turned away: someone else is sending it, or it is of someone else's car */
+    int away_status, away_from; /* 409 or 403; from this many bytes on */
+    int away_asked;
 } fake_gb;
 
 static void reply(cn_http_resp *r, int status, const char *body)
@@ -430,7 +436,7 @@ static int fake_http(void *ctx, const cn_http_req *req, cn_http_resp *r)
     if (!strncmp(path, "/api/canary/", 12) && !g->canary_api) {
         reply(r, 404, "<html>not found</html>");
     } else if (!strncmp(path, "/api/canary/hello", 17)) {
-        reply(r, 200, "{\"server\":\"glovebox\",\"canary_api\":1}");
+        reply(r, 200, g->by_vin ? "{\"server\":\"glovebox\",\"canary_api\":1,\"routes_by_vin\":1}" : "{\"server\":\"glovebox\",\"canary_api\":1}");
     } else if (!strncmp(path, "/api/canary/checkin", 19)) {
         g->checkins++;
         cJSON *d = cJSON_Parse(req->body);
@@ -439,9 +445,10 @@ static int fake_http(void *ctx, const cn_http_req *req, cn_http_resp *r)
         double mi = round(g->last_checkin_km / 1.609344);
         bool rec = mi > g->latest_mi;
         if (rec) g->latest_mi = mi;
-        char body[200];
-        snprintf(body, sizeof(body), "{\"ok\":true,\"have_profile\":%s,\"odometer\":{\"recorded\":%s,\"value\":%.0f,\"unit\":\"mi\"}%s}",
-                 g->have_profile ? "true" : "false", rec ? "true" : "false", mi, g->packs ? ",\"packed_uploads\":1" : "");
+        char body[260], car[60] = "";
+        if (g->vehicle_id) snprintf(car, sizeof(car), ",\"vehicle_id\":%d,\"vehicle\":\"2016 BMW 435i\"", g->vehicle_id);
+        snprintf(body, sizeof(body), "{\"ok\":true,\"have_profile\":%s,\"odometer\":{\"recorded\":%s,\"value\":%.0f,\"unit\":\"mi\"}%s%s}",
+                 g->have_profile ? "true" : "false", rec ? "true" : "false", mi, g->packs ? ",\"packed_uploads\":1" : "", car);
         reply(r, 200, body);
     } else if (!strncmp(path, "/api/canary/profile", 19)) {
         g->profile_puts++;
@@ -460,12 +467,21 @@ static int fake_http(void *ctx, const cn_http_req *req, cn_http_resp *r)
             cn_strlcpy(g->trip_id, tid, sizeof(g->trip_id));
             g->trip_data.len = 0;
         }
-        char body[96];
-        if (!strncmp(slash, "/status", 7)) {
+        char body[160];
+        bool status_only = !strncmp(slash, "/status", 7);
+        if (g->away_status && !strcmp(tid, g->away_id) && (long)g->trip_data.len >= g->away_from && (g->away_from == 0 || !status_only)) {
+            g->away_asked++;
+            if (g->away_status == 409)
+                snprintf(body, sizeof(body), "{\"ok\":false,\"code\":\"busy\",\"by\":\"Pixel 1a2b\",\"retry_s\":70,\"received\":%zu}", g->trip_data.len);
+            else
+                snprintf(body, sizeof(body), "{\"ok\":false,\"code\":\"not_yours\",\"error\":\"That car is someone else's.\"}");
+            reply(r, g->away_status, body);
+        } else if (status_only) {
             snprintf(body, sizeof(body), "{\"received\":%zu,\"complete\":false}", g->trip_data.len);
             reply(r, 200, body);
         } else {
             g->chunk_posts++;
+            cn_strlcpy(g->last_chunk_url, req->url, sizeof(g->last_chunk_url));
             if (g->fail_chunk_at && g->chunk_posts == g->fail_chunk_at) {
                 g->fail_chunk_at = 0;
                 return -1;
@@ -744,6 +760,62 @@ static void test_profile_never_blocks(void)
         CHECK(r.e->trips[0].uploaded_at > 0 && r.gb.trip_data.len == r.e->trips[0].bytes && r.gb.crc_ok);
         if (how < 3) CHECK(r.gb.profile_puts >= 1 && strstr(r.e->sync.last_error, "profile")); /* said, and tried again */
         else CHECK(r.gb.profile_puts == 0 && !r.e->sync.last_error[0] && logged(r.e, "too big for this phone app")); /* not sent for nothing */
+        rig_stop(&r);
+    }
+}
+
+/* Two that have the same drive: one sends it, the other goes on with the rest and looks again later. And one drive
+ * that this key may not send (it is of someone else's car on the server) doesn't hold up the others either. */
+static void test_drive_turned_away(void)
+{
+    g_test = "a drive someone else is sending";
+    for (int how = 0; how < 3; how++) {
+        rig r;
+        rig_start(&r, "away", NULL, 6, true);
+        if (!r.e) return;
+        r.gb.by_vin = true;
+        simcar_seg s[] = {{15, -1, 0, false}, {4, 0, 0, true}, {300, 50, 0, false}, {36, 0, 0, false}, {600, -1, 0, false},
+                          {4, 0, 0, true}, {300, 50, 0, false}, {36, 0, 0, false}, {3600, -1, 0, false}};
+        simcar_script(r.car, s, 9, false);
+        rig_run(&r, 1500, false);
+        CHECK(r.e->ntrips == 2);
+        if (r.e->ntrips != 2) return;
+        cn_strlcpy(r.gb.away_id, r.e->trips[0].id, sizeof(r.gb.away_id)); /* the newest, so the first to go */
+        r.gb.away_status = how == 1 ? 403 : 409;
+        r.gb.away_from = how == 2 ? 1 : 0; /* 2: it was ours at first, then someone else had it */
+        double from = r.h->vt_ms / 1000.0;
+        rig_run(&r, from + 30, true);
+        CHECK(!r.e->trips[0].uploaded_at && r.e->trips[1].uploaded_at > 0 && r.gb.away_asked == 1);
+        CHECK(!r.e->sync.last_error[0] && r.e->sync.pending_trips == 1);
+        CHECK(logged(r.e, how == 1 ? "of a car this key may not change" : "being sent by Pixel 1a2b already"));
+        r.gb.away_status = 0; /* the other one went away without finishing */
+        rig_run(&r, from + 65, true);
+        CHECK(!r.e->trips[0].uploaded_at); /* not before the time the server named */
+        rig_run(&r, from + 240, true);
+        CHECK((r.e->trips[0].uploaded_at > 0) == (how != 1)); /* the one that isn't ours is asked about once an hour */
+        if (how == 1) {
+            rig_run(&r, from + 3700 + 900, true);
+            CHECK(r.e->trips[0].uploaded_at > 0);
+        }
+        CHECK(r.gb.crc_ok);
+        rig_stop(&r);
+    }
+    /* no vehicle number: Glovebox goes by the VIN; one from before 0.14 and LubeLogger can't */
+    for (int how = 0; how < 3; how++) {
+        rig r;
+        rig_start(&r, "nonumber", NULL, 6, false);
+        if (!r.e) return;
+        r.gb.by_vin = how == 0;
+        r.gb.canary_api = how < 2;
+        cn_api_req post = {.method = "POST", .path = "/api/config", .body = "{\"glovebox\":{\"url\":\"http://gb.test\",\"api_key\":\"secret\"}}"};
+        cn_api_resp resp;
+        memset(&resp, 0, sizeof resp);
+        CHECK(cn_api_handle(r.e, &post, &resp) && resp.status == 200);
+        cn_buf_free(&resp.body);
+        rig_run(&r, 6 * 60 + 200, true);
+        CHECK(r.e->ntrips == 1);
+        if (how == 0) CHECK(r.e->trips[0].uploaded_at > 0 && strstr(r.gb.last_chunk_url, "vehicleId=0&") && strstr(r.gb.last_chunk_url, "&vin=3VV2B7AX5JM012345"));
+        else CHECK(!r.e->trips[0].uploaded_at && strstr(r.e->sync.last_error, "needs the vehicle's number") && r.gb.odo_posts == 0);
         rig_stop(&r);
     }
 }
@@ -1803,6 +1875,430 @@ static void test_collecting(void)
     cn_link_free(&l);
 }
 
+/* ───────────── one phone at a time (link.c) ───────────── */
+
+typedef struct {
+    cn_link l;
+    fake_phone ph;
+} phone_t;
+
+static void phone_up(phone_t *p, cn_engine *e, const char *key, bool first)
+{
+    memset(&p->ph, 0, sizeof(p->ph));
+    cn_link_init(&p->l, e, phone_rx, &p->ph);
+    p->ph.l = &p->l;
+    cn_link_connected(&p->l, 247);
+    char msg[80];
+    if (first) snprintf(msg, sizeof(msg), "code %s\n%s", e->link_code, key);
+    else snprintf(msg, sizeof(msg), "key %s", key);
+    phone_send(&p->l, 'P', msg, strlen(msg));
+}
+
+/* Its hello; the answer's "seat". Free with cJSON_Delete(*doc). */
+static cJSON *say_hello(phone_t *p, const char *name, bool take, cJSON **doc)
+{
+    char body[200];
+    const char *b = NULL;
+    snprintf(body, sizeof(body), "{\"phone\":\"%s\",\"app\":\"0.14.0\",\"os\":\"android\",\"courier\":true%s}", name, take ? ",\"take\":true" : "");
+    *doc = ask(&p->l, &p->ph, "POST", "/api/link/hello", NULL, body, &b, NULL) == 200 ? cJSON_Parse(b) : NULL;
+    return cJSON_GetObjectItem(*doc, "seat");
+}
+
+static void wait_ms(rig *r, int ms) { r->h->vt_ms += ms; }
+
+static void test_one_phone(void)
+{
+    g_test = "one phone at a time";
+    rig r;
+    simcar_cfg cfg = {.stored_dtcs = ""};
+    rig_start(&r, "seat", &cfg, 14, false);
+    static phone_t a, b, c;
+    cJSON *doc, *seat;
+    const char *body = NULL;
+
+    /* the first to connect has it */
+    phone_up(&a, r.e, "aaaaaaaaaaaaaaaaaaaa", true);
+    seat = say_hello(&a, "Pixel 1a2b", false, &doc);
+    CHECK(cJSON_IsTrue(cJSON_GetObjectItem(seat, "yours")) && cn_seat_taken(r.e) && r.e->outbox.phones == 1);
+    CHECK(strstr((char *)a.ph.buf + 5, "\"one-phone\""));
+    cJSON_Delete(doc);
+
+    /* the second is told who has it, gets nothing else, and is hung up on if it stays */
+    phone_up(&b, r.e, "bbbbbbbbbbbbbbbbbbbb", true);
+    CHECK(b.l.authed && !cn_link_can_relay(&b.l));
+    seat = say_hello(&b, "iPhone 3c4d", false, &doc);
+    CHECK(cJSON_IsFalse(cJSON_GetObjectItem(seat, "yours")) && !strcmp(str_of(seat, "phone"), "Pixel 1a2b") && cJSON_IsTrue(cJSON_GetObjectItem(seat, "here")) &&
+          num_of(seat, "wait_s") == 120);
+    cJSON_Delete(doc);
+    CHECK(r.e->outbox.phones == 1 && !b.l.courier && !strcmp(r.e->outbox.phone, "Pixel 1a2b"));
+    CHECK(ask(&b.l, &b.ph, "GET", "/api/outbox", NULL, NULL, &body, NULL) == 423 && strstr(body, "\"code\":\"taken\"") && strstr(body, "Pixel 1a2b"));
+    CHECK(ask(&b.l, &b.ph, "GET", "/api/status", NULL, NULL, &body, NULL) == 423);
+    CHECK(ask(&a.l, &a.ph, "GET", "/api/outbox", NULL, NULL, &body, NULL) == 200);
+    CHECK(!cn_link_unwanted(&b.l) && !cn_link_unwanted(&a.l));
+    cn_link_poll(&b.l);
+    CHECK(b.ph.kind == 'E' && strstr((char *)b.ph.buf + 5, "{\"ev\":\"bye\",\"why\":\"taken\",\"by\":\"Pixel 1a2b\"}"));
+    b.ph.kind = 0;
+    cn_link_poll(&b.l);
+    CHECK(b.ph.kind == 0); /* once */
+    wait_ms(&r, 3100);
+    CHECK(cn_link_unwanted(&b.l) && !cn_link_unwanted(&a.l));
+    cn_link_disconnected(&b.l, 0x16);
+
+    /* what the page and a report say about it */
+    {
+        cn_api_req q = {.method = "GET", .path = "/api/link"};
+        cn_api_resp resp;
+        memset(&resp, 0, sizeof resp);
+        CHECK(cn_api_handle(r.e, &q, &resp) && strstr(resp.body.p, "\"seat\":{\"taken\":true,\"phone\":\"Pixel 1a2b\",\"connected\":true") && strstr(resp.body.p, "\"turned_away\":1"));
+        cn_buf_free(&resp.body);
+    }
+
+    /* the first one drops out: its place is kept for a minute, and it finds it again */
+    cn_link_disconnected(&a.l, 0x08);
+    phone_up(&b, r.e, "bbbbbbbbbbbbbbbbbbbb", false);
+    wait_ms(&r, 20000);
+    seat = say_hello(&b, "iPhone 3c4d", false, &doc);
+    CHECK(cJSON_IsFalse(cJSON_GetObjectItem(seat, "yours")) && cJSON_IsFalse(cJSON_GetObjectItem(seat, "here")) && num_of(seat, "wait_s") <= 40 && num_of(seat, "wait_s") >= 39);
+    cJSON_Delete(doc);
+    cn_link_disconnected(&b.l, 0x13);
+    phone_up(&a, r.e, "aaaaaaaaaaaaaaaaaaaa", false);
+    seat = say_hello(&a, "Pixel 1a2b", false, &doc);
+    CHECK(cJSON_IsTrue(cJSON_GetObjectItem(seat, "yours")) && r.e->seat.changes == 0);
+    cJSON_Delete(doc);
+
+    /* gone for more than a minute: the other one steps in, and the first is the one turned away now */
+    cn_link_disconnected(&a.l, 0x08);
+    wait_ms(&r, 61000);
+    phone_up(&b, r.e, "bbbbbbbbbbbbbbbbbbbb", false);
+    seat = say_hello(&b, "iPhone 3c4d", false, &doc);
+    CHECK(cJSON_IsTrue(cJSON_GetObjectItem(seat, "yours")) && r.e->seat.changes == 1);
+    cJSON_Delete(doc);
+    phone_up(&a, r.e, "aaaaaaaaaaaaaaaaaaaa", false);
+    seat = say_hello(&a, "Pixel 1a2b", false, &doc);
+    CHECK(cJSON_IsFalse(cJSON_GetObjectItem(seat, "yours")) && !strcmp(str_of(seat, "phone"), "iPhone 3c4d"));
+    cJSON_Delete(doc);
+
+    /* "Use this phone instead": it changes hands at once, and the other one is told by whom */
+    seat = say_hello(&a, "Pixel 1a2b", true, &doc);
+    CHECK(cJSON_IsTrue(cJSON_GetObjectItem(seat, "yours")) && r.e->seat.changes == 2);
+    cJSON_Delete(doc);
+    CHECK(ask(&b.l, &b.ph, "GET", "/api/outbox", NULL, NULL, &body, NULL) == 423);
+    b.ph.kind = 0;
+    cn_link_poll(&b.l);
+    CHECK(b.ph.kind == 'E' && strstr((char *)b.ph.buf + 5, "\"why\":\"taken\",\"by\":\"Pixel 1a2b\""));
+    wait_ms(&r, 3100);
+    CHECK(cn_link_unwanted(&b.l) && !cn_link_unwanted(&a.l) && r.e->outbox.phones == 1);
+    CHECK(ask(&a.l, &a.ph, "GET", "/api/outbox", NULL, NULL, &body, NULL) == 200);
+    cn_link_disconnected(&b.l, 0x16);
+    CHECK(r.e->outbox.phones == 1);
+
+    /* it lets go on purpose: nobody has to wait a minute */
+    CHECK(ask(&a.l, &a.ph, "POST", "/api/link/leave", NULL, NULL, &body, NULL) == 200 && !cn_seat_taken(r.e) && r.e->outbox.phones == 0);
+    phone_up(&b, r.e, "bbbbbbbbbbbbbbbbbbbb", false);
+    seat = say_hello(&b, "iPhone 3c4d", false, &doc);
+    CHECK(cJSON_IsTrue(cJSON_GetObjectItem(seat, "yours")));
+    cJSON_Delete(doc);
+    cn_link_disconnected(&a.l, 0x13);
+
+    /* the same phone on a new connection while the old one is not noticed as gone: no "taken" for itself */
+    phone_up(&c, r.e, "bbbbbbbbbbbbbbbbbbbb", false);
+    seat = say_hello(&c, "iPhone 3c4d", false, &doc);
+    CHECK(cJSON_IsTrue(cJSON_GetObjectItem(seat, "yours")) && r.e->seat.link == &c.l);
+    cJSON_Delete(doc);
+    b.ph.kind = 0;
+    cn_link_poll(&b.l);
+    CHECK(b.ph.kind == 0 && r.e->outbox.phones == 1);
+    wait_ms(&r, 3100);
+    CHECK(cn_link_unwanted(&b.l));
+    cn_link_disconnected(&b.l, 0x08);
+    CHECK(r.e->seat.link == &c.l && r.e->outbox.phones == 1);
+    cn_link_disconnected(&c.l, 0x13);
+    wait_ms(&r, 61000);
+
+    /* apps from before protocol 2 say no hello: the first one signed in makes the uploads, the other gets nothing */
+    phone_up(&a, r.e, "aaaaaaaaaaaaaaaaaaaa", false);
+    phone_up(&b, r.e, "bbbbbbbbbbbbbbbbbbbb", false);
+    CHECK(cn_link_can_relay(&a.l) && !cn_link_can_relay(&b.l));
+    phone_send(&b.l, 'A', "GET\n/api/status\n\n\n", 19);
+    CHECK(b.ph.kind == 'a' && !strncmp((char *)b.ph.buf + 5, "423\n", 4));
+    phone_send(&a.l, 'A', "GET\n/api/status\n\n\n", 19);
+    CHECK(!strncmp((char *)a.ph.buf + 5, "200\n", 4));
+    wait_ms(&r, 3100);
+    CHECK(cn_link_unwanted(&b.l) && !cn_link_unwanted(&a.l));
+    cn_link_disconnected(&a.l, 0x13);
+    cn_link_disconnected(&b.l, 0x16);
+
+    /* phones that are forgotten keep nobody's place */
+    cn_link_forget_phones(r.e);
+    CHECK(!cn_seat_taken(r.e));
+    r.e->phones_forgotten = false;
+
+    /* the eight used last are remembered */
+    char key[24];
+    for (int i = 0; i < 9; i++) {
+        snprintf(key, sizeof(key), "phonenumber%dphonenumber", i);
+        phone_up(&a, r.e, key, true);
+        CHECK(a.l.authed);
+        cn_link_disconnected(&a.l, 0x13);
+        phone_up(&a, r.e, "phonenumber0phonenumber", false); /* this one is in the car every day */
+        CHECK(a.l.authed);
+        cn_link_disconnected(&a.l, 0x13);
+    }
+    CHECK(cn_link_phone_count(r.e) == 8);
+    phone_up(&a, r.e, "phonenumber1phonenumber", false);
+    CHECK(!a.l.authed);
+    cn_link_free(&a.l);
+    cn_link_free(&b.l);
+    cn_link_free(&c.l);
+    rig_stop(&r);
+
+    /* the recording says whose phone was along; the drive is that of the one that was there longest */
+    rig_start(&r, "seat-drive", &cfg, 14, false);
+    phone_up(&a, r.e, "aaaaaaaaaaaaaaaaaaaa", true);
+    doc = NULL;
+    say_hello(&a, "Pixel 1a2b", false, &doc);
+    cJSON_Delete(doc);
+    rig_run(&r, 3 * 60, false);
+    CHECK(r.e->trip.active && !strcmp(r.e->trip.phone, "Pixel 1a2b"));
+    phone_up(&b, r.e, "bbbbbbbbbbbbbbbbbbbb", true);
+    say_hello(&b, "iPhone \\\"3c4d\\\"", true, &doc);
+    cJSON_Delete(doc);
+    for (double t = 4 * 60; r.e->ntrips < 1 && t < 40 * 60; t += 5) rig_run(&r, t, false);
+    CHECK(r.e->ntrips == 1 && !strncmp(r.e->trips[0].phone, "iPhone", 6));
+    char *path = cn_trip_path(r.e, r.e->trips[0].id, "cnl");
+    char *log = cn_read_file(path, NULL);
+    CHECK(log && strstr(log, " phone {\"name\":\"Pixel 1a2b\"}\n") && strstr(log, " phone {\"name\":\"iPhone") && strstr(log, "\"phone\":\"iPhone"));
+    free(log);
+    free(path);
+    cn_link_free(&a.l);
+    cn_link_free(&b.l);
+    rig_stop(&r);
+
+    /* CANary inside a phone app: that phone is the one, in the check-in and on the drive */
+    rig_start(&r, "seat-local", &cfg, 14, false);
+    char *text = cn_sync_checkin_json(r.e);
+    CHECK(text && !strstr(text, "\"phone\""));
+    free(text);
+    cn_seat_local(r.e, "Pixel 5e6f");
+    text = cn_sync_checkin_json(r.e);
+    CHECK(text && strstr(text, "\"phone\":\"Pixel 5e6f\""));
+    free(text);
+    for (double t = 60; r.e->ntrips < 1 && t < 40 * 60; t += 5) rig_run(&r, t, false);
+    CHECK(r.e->ntrips == 1 && !strcmp(r.e->trips[0].phone, "Pixel 5e6f"));
+    rig_stop(&r);
+}
+
+/* ───────────── which car this is (vehicle.c) ───────────── */
+
+static bool lost_power_yes(void *ctx) { (void)ctx; return true; }
+
+/* One drive of so many minutes, parked until then. */
+static void drive_at(simcar *car, double start_s, double minutes)
+{
+    simcar_seg s[] = {{start_s, -1, 0, false}, {4, 0, 0, true}, {35, 0, 0, false}, {40, 50, 0, false}, {minutes * 60 - 140, 95, 0, false},
+                      {25, 0, 0, false}, {36, 0, 0, false}, {900, -1, 0, false}};
+    simcar_script(car, s, 8, false);
+}
+
+/* The device is pulled out of one car and plugged into another; everything but its settings and card is gone. */
+static void move_to(rig *r, const simcar_cfg *cfg, double minutes)
+{
+    cn_engine_destroy(r->e);
+    simcar *next = simcar_create(cfg);
+    drive_at(next, r->h->vt_ms / 1000.0 + 60, minutes);
+    simcar_free(r->car);
+    r->car = r->h->car = next;
+    r->h->pf.lost_power = lost_power_yes;
+    r->e = cn_engine_create(&r->h->pf, host_profile_loader, PROFILES, "canary-test01", "sim");
+    r->h->pf.lost_power = NULL;
+    r->h->engine = r->e;
+}
+
+/* Runs until the next drive is over. */
+static void run_drive(rig *r, bool wifi)
+{
+    int had = r->e->ntrips;
+    double from = r->h->vt_ms / 1000.0;
+    for (double t = from + 60; r->e->ntrips == had && t < from + 60 * 60; t += 5) rig_run(r, t, wifi);
+    rig_run(r, r->h->vt_ms / 1000.0 + 90, wifi);
+}
+
+static cJSON *checkin_doc(rig *r)
+{
+    char *text = cn_sync_checkin_json(r->e);
+    cJSON *d = cJSON_Parse(text);
+    free(text);
+    return d;
+}
+
+static void test_moved(void)
+{
+    g_test = "moved to another car";
+    static const char TIGUAN[] = "3VV2B7AX5JM012345", BMW[] = "WBA4B3C50GG123456";
+    char odd[18];
+    CHECK(cn_vin_ok(TIGUAN) && cn_vin_ok(BMW) && cn_vin_ok("1HGCM82633A004352"));
+    CHECK(!cn_vin_ok("11111111111111111") && !cn_vin_ok("00000000000000000") && !cn_vin_ok("3VV2B7AX5JM01234") && !cn_vin_ok("3VV2B7AX5JM0123456") &&
+          !cn_vin_ok("3VV2B7AX5JMO12345") && !cn_vin_ok("3vv2b7ax5jm012345") && !cn_vin_ok(""));
+    rig r;
+    simcar_cfg vw = {.stored_dtcs = "P0301", .mil = true, .odometer_km = 165000};
+    rig_start(&r, "moved", &vw, 14, true);
+    drive_at(r.car, 15, 14);
+    run_drive(&r, true);
+    CHECK(r.e->ntrips == 1 && !strcmp(cn_car_vin(r.e), TIGUAN) && !strcmp(r.e->trips[0].vin, TIGUAN) && !cn_car_unsure(r.e));
+    CHECK(cn_car_odo_km(r.e) > 165000 && r.e->ndtcs > 0 && !strcmp(r.e->profile->id, "vw-tiguan-mk2"));
+    CHECK(strstr(r.gb.last_chunk_url, "&vin=3VV2B7AX5JM012345") && strstr(r.gb.last_chunk_url, "&device=canary-test01"));
+    /* what the owner set for this car */
+    cn_api_req post = {.method = "POST", .path = "/api/config", .body = "{\"tuned\":true,\"glovebox\":{\"odometer_offset\":12}}"};
+    cn_api_resp resp;
+    memset(&resp, 0, sizeof resp);
+    CHECK(cn_api_handle(r.e, &post, &resp) && resp.status == 200);
+    cn_buf_free(&resp.body);
+    char *support = NULL;
+    size_t support_len = 0;
+    {
+        char path[300];
+        snprintf(path, sizeof(path), "%s/support-%s-%s.json", r.h->pf.data_dir(r.h), TIGUAN, r.e->profile->hash);
+        rig_run(&r, r.h->vt_ms / 1000.0 + 30, true);
+        support = cn_read_file(path, &support_len);
+    }
+
+    /* into the BMW. Until its ignition comes on nobody can know, and nothing is claimed */
+    simcar_cfg bmw = {.bmw = true, .vin = BMW, .odometer_km = 139500};
+    move_to(&r, &bmw, 14);
+    CHECK(cn_car_unsure(r.e) && !cn_car_vin(r.e)[0] && cn_car_odo_km(r.e) == 0);
+    cJSON *d = checkin_doc(&r);
+    CHECK(!str_of(d, "vin")[0] && cJSON_IsTrue(cJSON_GetObjectItem(d, "unsure")) && num_of(d, "odometer_km") == 0 && num_of(d, "odometer_time") == 0);
+    cJSON_Delete(d);
+    r.gb.vehicle_id = 7; /* the server goes by the VIN */
+    run_drive(&r, true);
+    CHECK(r.e->ntrips == 2 && !strcmp(cn_car_vin(r.e), BMW) && !strcmp(r.e->profile->id, "bmw-435i-f3x"));
+    CHECK(!strcmp(r.e->trips[0].vin, BMW) && !strcmp(r.e->trips[1].vin, TIGUAN) && !r.e->trips[0].unsure);
+    CHECK(cn_car_odo_km(r.e) > 139500 && cn_car_odo_km(r.e) < 139600);
+    CHECK(r.e->trips[0].odo_start_km > 139499 && r.e->trips[0].odo_start_km < 139520 && r.e->trips[0].odo_end_km < 139600);
+    CHECK(!r.e->cfg.tuned && r.e->cfg.odo_offset == 0 && !strcmp(r.e->cfg.profile, "auto"));
+    CHECK(logged(r.e, "This is another car"));
+    CHECK(r.e->cfg.gb_vehicle_id == 7 && !strcmp(r.e->cfg.gb_vin, BMW));
+    for (int i = 0; i < r.e->ndtcs; i++) CHECK(strcmp(r.e->dtcs[i].code, "P0301") != 0); /* the Tiguan's */
+    char *path = cn_trip_path(r.e, r.e->trips[0].id, "cnl");
+    char *log = cn_read_file(path, NULL);
+    CHECK(log && strstr(log, "#vin WBA4B3C50GG123456\n") && !strstr(log, TIGUAN) && !strstr(log, " fillup "));
+    free(log);
+    free(path);
+    d = checkin_doc(&r);
+    CHECK(!strcmp(str_of(d, "vin"), BMW) && !cJSON_GetObjectItem(d, "unsure") && num_of(d, "odometer_km") > 139500);
+    cJSON_Delete(d);
+
+    /* back in the Tiguan: its settings are back too, the number Glovebox knows it by among them */
+    vw.odometer_km = 165100;
+    r.gb.vehicle_id = 0;
+    move_to(&r, &vw, 12);
+    run_drive(&r, true);
+    CHECK(!strcmp(cn_car_vin(r.e), TIGUAN) && r.e->cfg.tuned && r.e->cfg.odo_offset == 12 && r.e->cfg.gb_vehicle_id == 1 && !strcmp(r.e->cfg.gb_vin, TIGUAN));
+    CHECK(r.e->profile && !strcmp(r.e->profile->id, "vw-tiguan-mk2"));
+
+    /* an old car that gives no VIN: "not sure", never the Tiguan's */
+    simcar_cfg old = {.no_uds = true, .no_vin = true, .odometer_km = 90000};
+    move_to(&r, &old, 12);
+    run_drive(&r, true);
+    CHECK(r.e->ntrips == 4 && !r.e->trips[0].vin[0] && r.e->trips[0].unsure && cn_car_unsure(r.e) && !strcmp(r.e->profile->id, "generic-obd2"));
+    CHECK(strstr(r.gb.last_chunk_url, "&vin=?"));
+    d = checkin_doc(&r);
+    CHECK(!str_of(d, "vin")[0] && cJSON_IsTrue(cJSON_GetObjectItem(d, "unsure")) && num_of(d, "odometer_km") == 0);
+    cJSON_Delete(d);
+    path = cn_trip_path(r.e, r.e->trips[0].id, "cnl");
+    log = cn_read_file(path, NULL);
+    CHECK(log && strstr(log, "#vin -\n") && strstr(log, "\"unsure\":true") && !strstr(log, TIGUAN));
+    free(log);
+    free(path);
+    {
+        char p2[300];
+        cn_profile *vwp = cn_profile_load("vw-tiguan-mk2", host_profile_loader, PROFILES, odd, sizeof(odd));
+        snprintf(p2, sizeof(p2), "%s/support-%s-%s.json", r.h->pf.data_dir(r.h), TIGUAN, vwp ? vwp->hash : "");
+        cn_profile_free(vwp);
+        size_t n = 0;
+        char *now = cn_read_file(p2, &n);
+        CHECK(support && now && n == support_len && !memcmp(now, support, n)); /* what the old car didn't answer says nothing about the Tiguan */
+        free(now);
+    }
+    free(support);
+    /* a restart (it slept) does not make it the Tiguan again */
+    cn_engine_destroy(r.e);
+    r.e = r.h->engine = cn_engine_create(&r.h->pf, host_profile_loader, PROFILES, "canary-test01", "sim");
+    CHECK(cn_car_unsure(r.e) && !cn_car_vin(r.e)[0] && r.e->trips[0].unsure && !strcmp(r.e->trips[1].vin, TIGUAN));
+
+    /* pulled out for a moment and put back: nothing is lost */
+    vw.odometer_km = 165200;
+    vw.stored_dtcs = "";
+    vw.mil = false;
+    move_to(&r, &vw, 12);
+    run_drive(&r, true);
+    CHECK(!strcmp(cn_car_vin(r.e), TIGUAN) && !cn_car_unsure(r.e) && cn_car_odo_km(r.e) > 165200 && r.e->cfg.tuned);
+    move_to(&r, &vw, 12);
+    rig_run(&r, r.h->vt_ms / 1000.0 + 90, true);
+    CHECK(!strcmp(cn_car_vin(r.e), TIGUAN) && logged(r.e, "still in the same car") && !logged(r.e, "another car, VIN"));
+    rig_stop(&r);
+
+    /* a VIN that comes late: the drive begins without one, and says it as soon as it is known */
+    simcar_cfg late = {.vin_after = 6};
+    rig_start(&r, "latevin", &late, 14, true);
+    drive_at(r.car, 15, 14);
+    rig_run(&r, 60, false);
+    CHECK(r.e->trip.active && !r.e->trip.vin[0]);
+    run_drive(&r, true);
+    CHECK(!strcmp(r.e->trips[0].vin, TIGUAN) && !strcmp(cn_car_vin(r.e), TIGUAN));
+    int with = 0;
+    for (int i = 0; i < r.e->ntrips; i++) with += !strcmp(r.e->trips[i].vin, TIGUAN);
+    CHECK(with == r.e->ntrips);
+    rig_stop(&r);
+
+    /* moved, and the new car's VIN comes late: the drive so far is the new car's as well */
+    rig_start(&r, "latemove", &vw, 14, true);
+    drive_at(r.car, 15, 12);
+    run_drive(&r, true);
+    simcar_cfg other = {.vin = "WVGZZZ5NZJW000001", .vin_after = 11, .odometer_km = 50000};
+    move_to(&r, &other, 14);
+    run_drive(&r, true);
+    CHECK(!strcmp(cn_car_vin(r.e), "WVGZZZ5NZJW000001"));
+    for (int i = 0; i < r.e->ntrips - 1; i++) CHECK(!strcmp(r.e->trips[i].vin, "WVGZZZ5NZJW000001"));
+    CHECK(!strcmp(r.e->trips[r.e->ntrips - 1].vin, TIGUAN) && r.e->trips[0].odo_end_km < 50100);
+    rig_stop(&r);
+
+    /* a gearbox from a scrapyard still names its first car: the engine's word counts */
+    simcar_cfg box = {.tcm_vin = "WVWZZZAUZJW000001"};
+    rig_start(&r, "gearbox", &box, 12, true);
+    drive_at(r.car, 15, 12);
+    run_drive(&r, true);
+    CHECK(!strcmp(cn_car_vin(r.e), TIGUAN) && !strcmp(r.e->trips[0].vin, TIGUAN));
+    /* and when the engine doesn't say it one day, the gearbox alone doesn't make it another car */
+    simcar_free(r.car);
+    box.no_vin = true;
+    r.car = r.h->car = simcar_create(&box);
+    drive_at(r.car, r.h->vt_ms / 1000.0 + 60, 12);
+    run_drive(&r, true);
+    CHECK(r.e->ntrips == 2 && !strcmp(r.e->trips[0].vin, TIGUAN) && !logged(r.e, "another car, VIN"));
+    rig_stop(&r);
+
+    /* LubeLogger knows the car by its number alone: another car's odometer never goes there */
+    rig_start(&r, "movedll", &vw, 12, true);
+    r.gb.canary_api = false;
+    r.gb.latest_mi = 100;
+    drive_at(r.car, 15, 12);
+    run_drive(&r, true);
+    CHECK(r.gb.odo_posts == 1 && !strcmp(r.e->cfg.gb_vin, TIGUAN));
+    bmw.odometer_km = 239500;
+    move_to(&r, &bmw, 12);
+    run_drive(&r, true);
+    CHECK(r.gb.odo_posts == 1 && strstr(r.e->sync.last_error, "another car"));
+    post.body = "{\"glovebox\":{\"vehicle_id\":3}}";
+    memset(&resp, 0, sizeof resp);
+    CHECK(cn_api_handle(r.e, &post, &resp) && resp.status == 200 && !strcmp(r.e->cfg.gb_vin, BMW));
+    cn_buf_free(&resp.body);
+    rig_run(&r, r.h->vt_ms / 1000.0 + 120, true);
+    CHECK(r.gb.odo_posts == 2);
+    rig_stop(&r);
+}
+
+
 static void test_trace(void)
 {
     g_test = "debug mode";
@@ -2749,7 +3245,7 @@ static void test_updates(void)
 int main(void)
 {
     static void (*const tests[])(void) = {test_util, test_bits_and_dtcs, test_expr, test_profiles, test_monitor_math,
-                                          test_healthy_drive, test_profile_never_blocks, test_faulty_drive, test_generic_car, test_bmw, test_extras, test_adapter_requests, test_dongle_parse, test_dongle_drives, test_dongle_manners, test_dongle_reports, test_link, test_collecting, test_trace, test_clock_and_errors,
+                                          test_healthy_drive, test_profile_never_blocks, test_drive_turned_away, test_faulty_drive, test_generic_car, test_bmw, test_extras, test_adapter_requests, test_dongle_parse, test_dongle_drives, test_dongle_manners, test_dongle_reports, test_link, test_collecting, test_one_phone, test_moved, test_trace, test_clock_and_errors,
                                           test_real_car_lessons, test_ea888_more, test_power_loss, test_vehicle_report,
                                           test_parts_and_support, test_updates};
     FILE *quiet = freopen("/dev/null", "w", stderr); /* engine log chatter */

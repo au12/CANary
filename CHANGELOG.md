@@ -1,5 +1,38 @@
 # Changelog
 
+## v0.10.0 — 2026-12-23
+
+A CANary belongs to its car, not to a phone. It knows which car it is in from the VIN, notices when it has been moved, and
+talks to one phone at a time, whoever's it is. With Glovebox 0.14 drives always end up in the car they were made with. Update
+CANary and Glovebox in any order.
+
+### Added
+- **One phone per drive.** The first phone that connects has CANary for as long as it stays. A second one, your passenger's
+  say, is told who has it and hangs up, so no drive is copied or sent twice and CANary is never tied up by two phones. A phone
+  that is gone for less than a minute keeps its place; after that the next one can step in. "Use this phone instead" in the app
+  takes over at once.
+- **The drive says whose phone was along,** which Glovebox 0.14 turns into the driver in the mileage log.
+- **Eight paired phones** instead of four, the ones used last, for a car with many drivers.
+
+### Changed
+- **The VIN is read every time the ignition comes on,** where it used to be read once and kept. After being unplugged, CANary
+  doesn't claim to know the car, its odometer, its codes or its fuel level until it has read the VIN again.
+- **In another car it starts clean.** It picks the profile for that car, forgets the old car's odometer, codes, freeze frames
+  and self-tests, and doesn't take a different fuel level for a fill-up. The profile, the tuned-engine setting, the odometer
+  correction and the vehicle number are kept for each car, and are back when CANary is.
+- **Every drive carries the VIN it was recorded with** when it is sent, whichever car CANary is in by then.
+- **The vehicle number is optional** with Glovebox 0.14, for sending drives over Wi-Fi.
+- **A drive someone else is sending holds up nothing.** When a phone has the same drive on its way, CANary leaves it to the
+  phone, goes on with the others and looks again later. The same goes for a drive its key may not send.
+
+### Fixed
+- Moved to another car, CANary sent the new car's drives with the old car's VIN and odometer until it had been restarted, and
+  could report a fill-up that was only another car's tank.
+
+### Not tried on a real car yet
+Two phones in one car, and moving CANary. Both were tested with the simulated cars, with both apps' own code and a real
+Glovebox.
+
 ## v0.9.0 — 2026-12-22
 
 CANary no longer needs a CANary device. The same engine runs in the Glovebox apps for Android and iPhone (0.13) and reads the

@@ -26,6 +26,13 @@ If nothing answers, the car is taken to be off and left alone.
 a vehicle profile: the one whose VIN patterns match with the highest priority, or the one
 chosen under **Settings > Vehicle**.
 
+**Knowing when it is another car.** CANary reads the VIN every time the ignition comes on, not once. If it was
+unplugged in between, it takes nothing for granted until then: no odometer, no codes and no fuel level from
+before, since they may be another car's. When the VIN is a different one it says so in the activity list, picks
+the profile for the new car, forgets what belonged to the old one, and brings back the settings it had for this
+car if it has been here before. A changed VIN has to be read twice to be believed. Every drive carries the VIN it
+was recorded with, so drives that are still waiting go to the right car wherever CANary is by then.
+
 **Learning what it answers.** A profile lists more requests than any one car will answer.
 Each is tried; one the car refuses or ignores is dropped. The result is stored, so later
 drives start at full speed. A reading can name several places to get the same value, most
@@ -135,7 +142,7 @@ Drives reach Glovebox in two ways, and either is enough.
 
 **Through a phone** with the Glovebox app: the phone copies them over Bluetooth while it is in the car,
 the current one as it is being recorded, and delivers them with its own sign-in whenever it is online.
-How that works is in [phone-link.md](phone-link.md).
+One phone has CANary at a time, and the drive notes which. How that works is in [phone-link.md](phone-link.md).
 
 **Over Wi-Fi**, on its own: when the device joins a known network, and again whenever a drive ends in
 range:
@@ -146,7 +153,10 @@ range:
 3. It uploads the vehicle profile if the server does not have it. One the server won't take is left
    for later; it never holds back the drives.
 4. It uploads each drive not yet on the server, 64 KB at a time. A lost connection resumes
-   from where the server says it stopped.
+   from where the server says it stopped. One that a phone is sending already is left to it.
+
+Which car a drive belongs to is in its VIN, not in who sends it: see
+[server-protocol.md](server-protocol.md#which-car-it-is).
 
 A week after a drive was uploaded (configurable under **Settings > Storage**), its raw file is
 deleted from the card. If the card runs nearly full before that, the oldest recordings go

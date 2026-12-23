@@ -44,7 +44,7 @@ Lines beginning with `#`, before the first reading.
 | --- | --- |
 | `#CNL 1` | Format and version. Always first. |
 | `#device`, `#fw` | Which device wrote it, with which firmware |
-| `#vin` | The car's VIN, or `-` if it was not read |
+| `#vin` | The car's VIN, or `-` if it was not read before the drive began. Then a `vin` event says it as soon as it is; without one the car gives none. |
 | `#profile <id> <hash>` | The vehicle profile and the hash of its resolved form |
 | `#trip <id>` | The drive's id |
 | `#start <unix>` | Start time in Unix seconds, or `0` if the clock was not set |
@@ -82,6 +82,8 @@ those older than the stale time (or `#hold`'s). This is what the checks do, on t
 | --- | --- | --- |
 | `dtc` | Each time trouble codes are read | `codes`: a list of `code`, `kind` (`stored`, `pending`, `permanent`), `module` (the control unit's name), and where known `ecu` (its id in the profile), `src` (the address that answered), `ftb` (failure type byte) and `status` (UDS status byte) |
 | `selftests` | Once a drive, after a few minutes | `tests`: the car's own self-test results (OBD service 06) |
+| `vin` | The car said its VIN after the drive had begun (0.10.0) | `vin` |
+| `phone` | A phone has CANary for this drive: at the start, and whenever another one takes over (0.10.0) | `name`: its name towards CANary |
 | `mark` | The person tapped "Mark this moment" | `n` (the how-manyth this drive), `note` (may be empty), `odo_km` |
 | `fillup` | The first fuel level of a drive is 15 points or more above the last drive's | `from`, `to` (percent), `odo_km` |
 | `codes_cleared` | Trouble codes were cleared from the phone app | `codes`: the codes that were stored |
@@ -123,6 +125,9 @@ still valid up to its last complete line. Readers should ignore event kinds they
 | --- | --- |
 | `distance_km` | Integrated from vehicle speed |
 | `fuel_l` | Integrated from the fuel rate, when the car reports one |
+| `vin` | The car it was recorded in, empty when the car gives none |
+| `unsure` | `true` when the device had been unplugged and this car gives no VIN although the one before did (0.10.0) |
+| `phone` | The phone that had CANary for the longest part of the drive (0.10.0) |
 | `start_rel` | Only on a drive recorded before the device knew the time: its start on the board clock's own count, which the device uses to date the drive when the time arrives (and then removes) |
 | `max_speed` | km/h |
 | `samples`, `bytes` | Lines and size of the recording |

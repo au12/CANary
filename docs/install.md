@@ -33,14 +33,16 @@ settings stay where they are, so going back later restores it as you left it.
 ### With the Glovebox phone app (easiest)
 
 1. In the car, switch the ignition on.
-2. In the app: **Settings > CANary > Look for CANary**, and tap the one it finds.
+2. In the app: **Settings > Car device > Add a device**, and tap the one it finds.
 
 That's all. The app works out which car it is in from the VIN, and asks only when it can't tell. From
 then on the phone connects by itself whenever you're in the car, collects the drives and brings them to
 Glovebox, at once or as soon as it is online. CANary needs no Wi-Fi, address or key for that.
 
-A second phone needs CANary's code. Glovebox hands it to the app by itself once CANary has checked in;
-otherwise it is on CANary's own page, **Settings > Phone app**.
+Another driver's phone is quick if it is signed in to the same Glovebox: the app lists the car's CANary with **Connect**
+beside it (**Settings > Car device**). Tap it once, in the car; there is no code to type. Otherwise a second phone needs CANary's
+code, which is on CANary's own page, **Settings > Phone app**. One phone has CANary at a time, the first that connects; the others
+wait, or take over with **Use this phone instead**.
 
 Optional: add your home Wi-Fi (in the app or on CANary's own page, below), and drives also reach
 Glovebox when no phone is around.
@@ -53,7 +55,8 @@ Glovebox when no phone is around.
 3. Open **Settings**:
    - **Wi-Fi.** Add your home network, or pick it from **Show networks in range**. You can add
      several; CANary joins whichever is in range, strongest first.
-   - **Glovebox.** Optional. Enter the three values from the vehicle's CANary page in Glovebox.
+   - **Glovebox.** Optional. Enter the values from the vehicle's CANary page in Glovebox. The vehicle number is
+     only needed for a car that gives no VIN, or a Glovebox from before 0.14.
    - **Vehicle.** Leave the profile on automatic. With the ignition on, CANary reads the VIN and
      picks the best match; this page shows which one it chose.
    - **Name and password.** Optional. Anyone on the same network can open the
@@ -64,6 +67,17 @@ Glovebox when no phone is around.
 
 Once it is on your home network, the page is at `http://canary.local`, or at the address your
 router gave it (shown under **Settings > Wi-Fi**).
+
+## Moving CANary to another car
+
+Unplug it, plug it into the other car and switch the ignition on. There is nothing to set up. CANary reads the VIN,
+picks the profile for that car and tells Glovebox, which files the drives and the odometer under the vehicle with that
+VIN, and offers to add the car when it has none. Drives still waiting from the last car go to the last car. The
+settings that belong to a car (its profile, the tuned-engine setting) are kept for each VIN and are back when CANary
+is.
+
+A car from before about 2005 may give no VIN. CANary then says it isn't sure which car it is in; tell Glovebox once
+under **CANary > Settings > Which car it is in**.
 
 ## The button and the light
 

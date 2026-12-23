@@ -84,6 +84,8 @@ static const char *explain(const cn_engine *e, int status, const cn_http_resp *r
     return "unexpected reply";
 }
 
+static long json_long(const char *body, const char *key, long dflt);
+
 /* Decide what the server speaks. */
 static int detect_mode(cn_engine *e)
 {
@@ -92,10 +94,17 @@ static int detect_mode(cn_engine *e)
     int mode = CN_SYNC_NONE;
     if (st == 200 && !looks_like_html(&r) && r.body && strstr(r.body, "canary_api")) {
         mode = CN_SYNC_CANARY;
+        /* from Glovebox 0.14 the VIN says which car it is; before, the vehicle's number has to */
+        if (e->cfg.gb_vehicle_id <= 0 && json_long(r.body, "routes_by_vin", 0) <= 0) {
+            set_error(e, "this Glovebox needs the vehicle's number");
+            mode = CN_SYNC_NONE;
+        }
     } else if (st < 0) {
         set_error(e, "%s", explain(e, st, &r));
     } else if (st == 401 || st == 403 || is_redirect(st) || sent_to_login(st, &r)) {
         set_error(e, "%s", explain(e, st, &r));
+    } else if (e->cfg.gb_vehicle_id <= 0) {
+        set_error(e, "this server needs the vehicle's number");
     } else {
         /* no CANary endpoints: is it at least a LubeLogger-compatible server? */
         free(r.body);
@@ -111,8 +120,25 @@ static int detect_mode(cn_engine *e)
     return mode;
 }
 
+/* LubeLogger knows a car by its number only, so the number has to be this car's: CANary may have been moved. */
+static bool number_fits(cn_engine *e)
+{
+    const char *vin = cn_car_vin(e);
+    if (e->cfg.gb_vin[0]) return !strcmp(e->cfg.gb_vin, vin);
+    if (!vin[0]) return true;
+    lock(e);
+    cn_strlcpy(e->cfg.gb_vin, vin, sizeof(e->cfg.gb_vin));
+    unlock(e);
+    cn_engine_save_config(e);
+    return true;
+}
+
 static bool odometer_lubelogger(cn_engine *e, double odo_km)
 {
+    if (!number_fits(e)) {
+        set_error(e, "odometer: this is another car than the one set up for Glovebox. Pick its vehicle under Settings, Glovebox");
+        return false;
+    }
     bool miles = strcmp(e->cfg.odo_unit, "km") != 0;
     /* whole units, never rounded up: the way an odometer reads, and the way Glovebox records it */
     long value = (long)floor((miles ? odo_km / KM_PER_MILE : odo_km) + 1e-6) + e->cfg.odo_offset;
@@ -167,16 +193,18 @@ char *cn_sync_checkin_json(cn_engine *e)
     cn_jw_kstr(&w, "fw", CN_FW_VERSION);
     cn_jw_kstr(&w, "board", e->board);
     cn_json_dongle(e, &w);
-    cn_jw_kstr(&w, "vin", e->vin);
+    cn_jw_kstr(&w, "vin", cn_car_vin(e));
+    if (cn_car_unsure(e)) cn_jw_kbool(&w, "unsure", true); /* it was unplugged and may be in another car than before */
     cn_jw_key(&w, "profile");
     cn_jw_obj(&w);
     cn_jw_kstr(&w, "id", p->id);
     cn_jw_kstr(&w, "name", p->name);
     cn_jw_kstr(&w, "hash", p->hash);
     cn_jw_end_obj(&w);
+    double odo = cn_car_odo_km(e);
     if (e->cfg.send_odometer) {
-        cn_jw_knum(&w, "odometer_km", e->last_odo_km, 1);
-        cn_jw_kint(&w, "odometer_time", e->last_odo_wall);
+        cn_jw_knum(&w, "odometer_km", odo, 1);
+        cn_jw_kint(&w, "odometer_time", odo > 0 ? e->last_odo_wall : 0);
     }
     cn_jw_knum(&w, "battery_v", e->vbat, 2);
     cn_jw_kstr(&w, "state", cn_vs_name(e->vs));
@@ -212,6 +240,8 @@ char *cn_sync_checkin_json(cn_engine *e)
     }
     cn_jw_key(&w, "service");
     cn_json_service(e, &w);
+    /* CANary in a phone app, reading the car through a dongle: this phone is what the drives come with */
+    if (e->seat.local && e->seat.phone[0]) cn_jw_kstr(&w, "phone", e->seat.phone);
     /* lets the person's Glovebox phone app pair with this device without typing the code */
     if (e->link_code[0]) cn_jw_kstr(&w, "link_code", e->link_code); /* none where there is no Bluetooth link (the phone engine) */
     cn_jw_end_obj(&w);
@@ -241,6 +271,21 @@ static bool checkin(cn_engine *e, bool *have_profile)
             const cJSON *v = cJSON_GetObjectItemCaseSensitive(odo, "value"), *u = cJSON_GetObjectItemCaseSensitive(odo, "unit");
             cn_log(e, 'i', "Odometer recorded by the server: %.0f %s", cJSON_IsNumber(v) ? v->valuedouble : 0,
                    cJSON_IsString(u) ? u->valuestring : "");
+        }
+        /* The server goes by the VIN and says which car that is there: after a move the device follows by itself. */
+        const cJSON *vid = cJSON_GetObjectItemCaseSensitive(d, "vehicle_id");
+        const char *vin = cn_car_vin(e);
+        int number = cJSON_IsNumber(vid) && vid->valuedouble > 0 && vid->valuedouble <= 1000000 && !cn_car_unsure(e) ? (int)vid->valuedouble : 0;
+        if (number && (number != e->cfg.gb_vehicle_id || (vin[0] && strcmp(e->cfg.gb_vin, vin) != 0))) {
+            lock(e);
+            int before = e->cfg.gb_vehicle_id;
+            e->cfg.gb_vehicle_id = number;
+            cn_strlcpy(e->cfg.gb_vin, vin, sizeof(e->cfg.gb_vin));
+            unlock(e);
+            const cJSON *vname = cJSON_GetObjectItemCaseSensitive(d, "vehicle");
+            if (before != number)
+                cn_log(e, 'i', "Glovebox knows this car as %s (vehicle %d, was %d)", cJSON_IsString(vname) ? vname->valuestring : "another one", number, before);
+            cn_engine_save_config(e);
         }
         /* A server that knows its time zone says what the offset is today, which keeps the device
          * right across daylight saving changes without anyone opening its page. */
@@ -310,6 +355,32 @@ static void unpack_files(cn_engine *e, const char *id)
     free(sum);
 }
 
+/* Not this drive, not now: someone else is sending it (409: two phones had it copied, or a phone and CANary's own
+ * Wi-Fi), or it is of a car this key may not change (403: one of someone else's on the same server). Nothing is wrong
+ * with the others, so they go on, and this one is asked about again later. */
+static bool turned_away(cn_engine *e, const cn_trip_info *ti, int st, const cn_http_resp *r)
+{
+    if (st != 409 && st != 403) return false;
+    cJSON *d = cJSON_Parse(r->body ? r->body : "");
+    const cJSON *code = cJSON_GetObjectItemCaseSensitive(d, "code"), *by = cJSON_GetObjectItemCaseSensitive(d, "by");
+    bool busy = st == 409 && cJSON_IsString(code) && !strcmp(code->valuestring, "busy");
+    bool not_yours = st == 403 && cJSON_IsString(code) && !strcmp(code->valuestring, "not_yours");
+    long wait = busy ? json_long(r->body, "retry_s", 90) : 3600;
+    if (wait < 5 || wait > 3600) wait = 90;
+    if (busy)
+        cn_log(e, 'i', "Drive %s is being sent by %s already; looking again in %ld s", ti->id, cJSON_IsString(by) && by->valuestring[0] ? by->valuestring : "a phone", wait);
+    else if (not_yours)
+        cn_log(e, 'w', "Drive %s is of a car this key may not change; the server keeps it from being sent", ti->id);
+    cJSON_Delete(d);
+    if (!busy && !not_yours) return false;
+    int64_t until = now_ms(e) + (int64_t)wait * 1000;
+    lock(e);
+    for (int i = 0; i < e->ntrips; i++)
+        if (!strcmp(e->trips[i].id, ti->id)) e->trips[i].busy_ms = until;
+    unlock(e);
+    return true;
+}
+
 static bool upload_trip(cn_engine *e, const cn_trip_info *ti)
 {
     char *file = cn_trip_path(e, ti->id, "cnl");
@@ -343,8 +414,16 @@ static bool upload_trip(cn_engine *e, const cn_trip_info *ti)
     free(file);
     char path[300];
     cn_http_resp r;
-    snprintf(path, sizeof(path), "/api/canary/trips/%s/status?vehicleId=%d%s", ti->id, e->cfg.gb_vehicle_id, enc);
+    /* which car the drive belongs to is in its VIN; a server from before 0.14 goes by the vehicle's number alone */
+    char car[64];
+    snprintf(car, sizeof(car), "&device=%s&vin=%s", e->device_id, ti->vin[0] ? ti->vin : ti->unsure ? "?" : "-");
+    snprintf(path, sizeof(path), "/api/canary/trips/%s/status?vehicleId=%d%s%s", ti->id, e->cfg.gb_vehicle_id, car, enc);
     int st = request(e, "GET", path, NULL, NULL, 0, &r);
+    if (turned_away(e, ti, st, &r)) {
+        free(r.body);
+        fclose(f);
+        return true;
+    }
     long offset = st == 200 && !looks_like_html(&r) ? json_long(r.body, "received", 0) : -1;
     if (offset < 0) set_error(e, "trip upload: %s", explain(e, st, &r));
     bool already = false;
@@ -376,7 +455,7 @@ static bool upload_trip(cn_engine *e, const cn_trip_info *ti)
     e->sync.up_total = (uint64_t)total;
     e->sync.up_done = (uint64_t)offset;
     unlock(e);
-    bool ok = true, complete = false;
+    bool ok = true, complete = false, away = false;
     int tries = 0;
     while (ok && !complete) {
         if (!e->net.connected) {
@@ -390,8 +469,8 @@ static bool upload_trip(cn_engine *e, const cn_trip_info *ti)
         for (int i = 0; i < e->ntrips; i++) /* the clock may have been set since this copy was taken */
             if (!strcmp(e->trips[i].id, ti->id)) start = e->trips[i].start_wall;
         unlock(e);
-        snprintf(path, sizeof(path), "/api/canary/trips/%s/chunk?vehicleId=%d&offset=%ld&total=%ld&crc=%08x&device=%s&start=%lld%s", ti->id,
-                 e->cfg.gb_vehicle_id, offset, total, (unsigned)cn_crc32(0, buf, n), e->device_id, start, enc);
+        snprintf(path, sizeof(path), "/api/canary/trips/%s/chunk?vehicleId=%d&offset=%ld&total=%ld&crc=%08x&start=%lld%s%s", ti->id,
+                 e->cfg.gb_vehicle_id, offset, total, (unsigned)cn_crc32(0, buf, n), start, car, enc);
         st = request(e, "POST", path, "application/octet-stream", buf, n, &r);
         if ((st < 0 || st == 502 || st == 503 || st == 504) && ++tries <= 3) {
             /* a hiccup on the way (a dead spot, a server restarting) is no reason to put the whole drive off for
@@ -401,6 +480,11 @@ static bool upload_trip(cn_engine *e, const cn_trip_info *ti)
             continue;
         }
         if (st == 200) tries = 0;
+        if (turned_away(e, ti, st, &r)) {
+            free(r.body);
+            away = true;
+            break;
+        }
         if (st != 200 || looks_like_html(&r)) {
             if (enc[0] && st == 422) {
                 /* the packed drive did not unpack to the recording there: send drives as they are */
@@ -441,7 +525,7 @@ static bool upload_trip(cn_engine *e, const cn_trip_info *ti)
             cn_log(e, 'i', "Trip %s uploaded (%ld kB)", ti->id, total / 1024);
         }
     }
-    return ok && complete;
+    return ok && (complete || away);
 }
 
 static bool pending(cn_engine *e, const cn_trip_info *ti)
@@ -465,10 +549,11 @@ static int count_pending(cn_engine *e)
 static bool next_drive(cn_engine *e, cn_trip_info *out)
 {
     bool packs = e->sync.server_packs && !e->sync.pack_refused, found = false;
+    int64_t now = now_ms(e);
     lock(e);
     for (int i = 0; i < e->ntrips && !found; i++) {
         const cn_trip_info *ti = &e->trips[i];
-        if (!pending(e, ti)) continue;
+        if (!pending(e, ti) || ti->busy_ms > now) continue;
         if (packs && ti->bytes > PACK_FROM && ti->pack != CN_PACK_PLAIN && !cn_outbox_packed(e, ti->id, NULL)) continue;
         *out = *ti;
         found = true;
@@ -484,7 +569,8 @@ void cn_sync_step(cn_engine *e)
     cn_outbox_step(e);
     int64_t now = now_ms(e);
     lock(e);
-    bool configured = e->cfg.gb_url[0] && e->cfg.gb_vehicle_id > 0; /* the key is optional: a server without login needs none */
+    /* The key is optional: a server without login needs none. So is the vehicle's number: Glovebox goes by the VIN. */
+    bool configured = e->cfg.gb_url[0] != 0;
     e->sync.pending_trips = e->cfg.gb_upload_logs && configured ? count_pending(e) : 0;
     bool connected = e->net.connected;
     bool settled = now - e->sync.connected_since_ms > 3000;
@@ -512,7 +598,7 @@ void cn_sync_step(cn_engine *e)
     int mode = detect_mode(e);
     lock(e);
     e->sync.mode = mode;
-    double odo = e->cfg.send_odometer ? e->last_odo_km : 0;
+    double odo = e->cfg.send_odometer ? cn_car_odo_km(e) : 0;
     unlock(e);
     if (mode == CN_SYNC_NONE) {
         ok = false;

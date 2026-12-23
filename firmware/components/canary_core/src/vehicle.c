@@ -98,6 +98,7 @@ static void load_state(cn_engine *e)
     NUM("boot_count", e->boot_count, uint32_t);
 #undef NUM
     e->can_ext = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(d, "can_ext"));
+    e->unplugged = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(d, "unplugged"));
     if (cJSON_IsString(v = cJSON_GetObjectItemCaseSensitive(d, "vin"))) cn_strlcpy(e->vin, v->valuestring, sizeof(e->vin));
     if (cJSON_IsString(v = cJSON_GetObjectItemCaseSensitive(d, "profile")))
         cn_strlcpy(e->state_profile, v->valuestring, sizeof(e->state_profile));
@@ -119,6 +120,7 @@ static void save_state(cn_engine *e)
     cn_jw_kbool(&w, "can_ext", e->can_ext);
     cn_jw_kint(&w, "boot_count", e->boot_count);
     cn_jw_kstr(&w, "vin", e->vin);
+    if (e->unplugged) cn_jw_kbool(&w, "unplugged", true);
     cn_jw_kstr(&w, "profile", e->profile ? e->profile->id : "");
     /* Flash wears with every write, and this runs every ten minutes: write only when something
      * that matters changed. The time of the last odometer report changes with every sync, so it
@@ -248,7 +250,7 @@ static void apply_pid_support(cn_engine *e)
 static char *support_file(cn_engine *e, const char *kind)
 {
     const char *dir = e->pf.data_dir ? e->pf.data_dir(e->pf.ctx) : NULL;
-    if (!dir || !e->vin[0] || !e->profile) return NULL;
+    if (!dir || !e->vin[0] || cn_car_unsure(e) || !e->profile) return NULL; /* what another car answers says nothing about this one */
     cn_buf b;
     cn_buf_init(&b);
     cn_buf_printf(&b, "%s/%s-%s-%s.json", dir, kind, e->vin, e->profile->hash);
@@ -466,7 +468,9 @@ static void pick_profile_for_vin(cn_engine *e, char *out, size_t n)
 void cn_engine_reload_profile(cn_engine *e)
 {
     char id[40];
-    if (strcmp(e->cfg.profile, "auto") != 0)
+    if (cn_car_unsure(e) && e->vin_tries) /* unplugged, and this car doesn't say it is the one before: it may be any */
+        cn_strlcpy(id, "generic-obd2", sizeof(id));
+    else if (strcmp(e->cfg.profile, "auto") != 0)
         cn_strlcpy(id, e->cfg.profile, sizeof(id));
     else if (e->vin[0])
         pick_profile_for_vin(e, id, sizeof(id));
@@ -474,8 +478,9 @@ void cn_engine_reload_profile(cn_engine *e)
         cn_strlcpy(id, e->state_profile, sizeof(id));
     else
         cn_strlcpy(id, "generic-obd2", sizeof(id));
-    if (e->profile && !strcmp(e->profile->id, id)) return;
+    if (e->profile && !strcmp(e->profile->id, id) && !e->profile_stale) return;
     if (e->trip.active) cn_trip_end(e, "profile changed");
+    e->profile_stale = false;
     if (!load_profile(e, id) && strcmp(id, "generic-obd2") != 0) load_profile(e, "generic-obd2");
 }
 
@@ -506,8 +511,8 @@ void cn_engine_now(cn_engine *e, cn_now *out)
     out->state = e->vs;
     out->driving = e->trip.active;
     out->rpm = r && r->valid && now - r->t_ms < cn_hold_ms(e, CN_RATE_FAST) ? r->value : NAN;
-    out->odo_km = e->last_odo_km;
-    out->odo_wall = e->last_odo_wall;
+    out->odo_km = cn_car_odo_km(e);
+    out->odo_wall = out->odo_km > 0 ? e->last_odo_wall : 0;
     out->has_odo = e->odo_sig >= 0 && cn_signal_available(e, e->odo_sig) && e->profile->signals[e->odo_sig].active >= 0;
     out->vbat = e->vbat;
     out->distance_km = e->trip.active ? e->trip.distance_km : 0;
@@ -566,6 +571,8 @@ cn_engine *cn_engine_create(const cn_platform *pf, cn_profile_loader loader, voi
     if (cfg) cn_config_from_json(&e->cfg, cfg);
     free(cfg);
     load_state(e);
+    if (pf->lost_power && pf->lost_power(pf->ctx)) e->unplugged = true;
+    e->odo_here = !e->unplugged && e->last_odo_km > 0;
     cn_link_load_code(e);
     e->fuel_last = NAN;
     char *packs = e->pf.kv_load ? e->pf.kv_load(e->pf.ctx, "packs") : NULL;
@@ -665,6 +672,8 @@ void cn_signal_update(cn_engine *e, int idx, double value, int64_t now)
     if (idx == e->odo_sig && value > 0) {
         e->last_odo_km = value;
         e->last_odo_wall = e->pf.wall_s(e->pf.ctx);
+        e->odo_here = true;
+        if (e->trip.active && e->trip.odo_start_km <= 0) e->trip.odo_start_km = value;
     }
 }
 
@@ -956,6 +965,7 @@ static bool detect(cn_engine *e)
     int pinned_rate = p->can_bitrate, pinned_bits = p->can_id_bits;
     int rates[2] = {e->can_bitrate ? e->can_bitrate : 500000, 0};
     rates[1] = rates[0] == 500000 ? 250000 : 500000;
+    if (e->unplugged) pinned_rate = pinned_bits = 0; /* those are the car's before: this one may speak otherwise */
     if (pinned_rate) {
         rates[0] = pinned_rate;
         rates[1] = 0;
@@ -977,6 +987,7 @@ static bool detect(cn_engine *e)
 static void read_pid_support(cn_engine *e)
 {
     static cn_isotp_msg msgs[6];
+    if (e->unplugged) memset(&e->pid_support[1], 0, sizeof(e->pid_support) - sizeof(e->pid_support[0]));
     for (int i = 1; i < 7; i++) {
         if (!(e->pid_support[i - 1] & 1u)) break; /* bit for PID (i*0x20) */
         uint8_t req[2] = {0x01, (uint8_t)(i * 0x20)};
@@ -991,32 +1002,224 @@ static void read_pid_support(cn_engine *e)
     e->pid_support_known = true;
 }
 
-static void read_vin(cn_engine *e)
+/* ───────────── which car this is ─────────────
+ *
+ * CANary stays in its car, mostly. When it is moved, nothing may end up with the wrong one: no drive, no odometer
+ * reading, no trouble code. So the VIN is read every time the car comes on, every drive carries the one it was
+ * recorded with, and what was remembered of the car before is forgotten as soon as another one answers.
+ *
+ * On the way from one car to the next the device has no power, or the dongle's connection ends. From then on until
+ * a car has said its VIN (e->unplugged) this may be another one, and drives and check-ins say so instead of naming
+ * the car before. A car that says none stays "not sure"; Glovebox then goes by the odometer and by what it was told. */
+
+#define VIN_TRIES 5
+#define VIN_AGAIN_MS 20000
+
+bool cn_vin_ok(const char *vin)
 {
-    static cn_isotp_msg msgs[3];
-    uint8_t req[2] = {0x09, 0x02};
-    e->bus_tx++;
-    int n = cn_isotp_request_multi(&e->pf, &e->obd, req, 2, msgs, 3, 400);
-    for (int i = 0; i < n; i++) {
-        if (msgs[i].len < 19 || msgs[i].data[1] != 0x02) continue;
-        const uint8_t *v = msgs[i].data + msgs[i].len - 17;
-        char vin[18];
-        bool ok = true;
-        for (int k = 0; k < 17; k++) {
-            char c = (char)v[k];
-            if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z'))) ok = false;
-            vin[k] = c;
+    uint64_t seen = 0;
+    int distinct = 0;
+    for (int i = 0; i < 17; i++) {
+        char c = vin[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z')) || c == 'I' || c == 'O' || c == 'Q') return false;
+        uint64_t bit = 1ull << (c - '0');
+        if (!(seen & bit)) distinct++;
+        seen |= bit;
+    }
+    return !vin[17] && distinct >= 5;
+}
+
+const char *cn_car_vin(const cn_engine *e) { return e->unplugged ? "" : e->vin; }
+bool cn_car_unsure(const cn_engine *e) { return e->unplugged && e->vin[0]; }
+double cn_car_odo_km(const cn_engine *e) { return e->odo_here && !cn_car_unsure(e) ? e->last_odo_km : 0; }
+
+void cn_engine_unplugged(cn_engine *e)
+{
+    lock(e);
+    e->unplugged = true;
+    e->odo_here = false;
+    e->vin_read = false;
+    e->vin_tries = 0;
+    e->vin_next_ms = 0;
+    unlock(e);
+}
+
+/* What the owner set for one car (its profile, whether it is tuned, the odometer's correction) stays with that car. */
+static char *car_file(cn_engine *e, const char *vin)
+{
+    const char *dir = e->pf.data_dir ? e->pf.data_dir(e->pf.ctx) : NULL;
+    if (!dir) return NULL;
+    cn_buf b;
+    cn_buf_init(&b);
+    cn_buf_printf(&b, "%s/car-%s.json", dir, vin);
+    return cn_buf_take(&b);
+}
+
+static void swap_car_settings(cn_engine *e, const char *to)
+{
+    char *path = car_file(e, e->vin);
+    cn_buf b;
+    cn_buf_init(&b);
+    cn_jw w;
+    cn_jw_init(&w, &b);
+    cn_jw_obj(&w);
+    cn_jw_kstr(&w, "profile", e->cfg.profile);
+    cn_jw_kbool(&w, "tuned", e->cfg.tuned);
+    cn_jw_knum(&w, "odometer_offset", e->cfg.odo_offset, 1);
+    if (!e->cfg.gb_vin[0] || !strcmp(e->cfg.gb_vin, e->vin)) cn_jw_kint(&w, "vehicle_id", e->cfg.gb_vehicle_id);
+    cn_jw_end_obj(&w);
+    if (path && b.p) cn_write_file(path, b.p, b.len);
+    cn_buf_free(&b);
+    free(path);
+    path = car_file(e, to);
+    char *text = path ? cn_read_file(path, NULL) : NULL;
+    free(path);
+    cJSON *d = text ? cJSON_Parse(text) : NULL;
+    free(text);
+    if (!e->cfg.gb_vin[0]) cn_strlcpy(e->cfg.gb_vin, e->vin, sizeof(e->cfg.gb_vin)); /* the number was the car's before */
+    const cJSON *id = cJSON_GetObjectItemCaseSensitive(d, "vehicle_id");
+    if (cJSON_IsNumber(id) && id->valuedouble > 0 && id->valuedouble <= 1000000) {
+        e->cfg.gb_vehicle_id = (int)id->valuedouble;
+        cn_strlcpy(e->cfg.gb_vin, to, sizeof(e->cfg.gb_vin));
+    }
+    const cJSON *pr = cJSON_GetObjectItemCaseSensitive(d, "profile"), *of = cJSON_GetObjectItemCaseSensitive(d, "odometer_offset");
+    cn_strlcpy(e->cfg.profile, cJSON_IsString(pr) && pr->valuestring[0] ? pr->valuestring : "auto", sizeof(e->cfg.profile));
+    e->cfg.tuned = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(d, "tuned"));
+    e->cfg.odo_offset = cJSON_IsNumber(of) ? of->valuedouble : 0;
+    cJSON_Delete(d);
+    cn_engine_save_config(e);
+}
+
+/* The device sits in another car than before. */
+static void other_car(cn_engine *e, const char *vin)
+{
+    lock(e);
+    bool had_one = e->vin[0] != 0;
+    if (had_one) swap_car_settings(e, vin);
+    cn_strlcpy(e->vin, vin, sizeof(e->vin));
+    e->unplugged = false;
+    if (e->trip.active) cn_trip_end(e, "another car"); /* the VIN came late: what was recorded so far is this car's */
+    e->last_odo_km = 0;
+    e->last_odo_wall = 0;
+    e->odo_here = false;
+    e->sync.last_odo_sent_km = 0;
+    e->sync.last_odo_sent_wall = 0;
+    e->fuel_last = NAN;
+    if (e->pf.kv_save) e->pf.kv_save(e->pf.ctx, "fuel_last", "");
+    e->ndtcs = 0;
+    e->dtc_sig = 0;
+    e->dtc_read_wall = 0;
+    e->last_dtc_ms = 0;
+    e->codes_cleared_wall = 0;
+    e->mil = false;
+    memset(&e->frame, 0, sizeof(e->frame));
+    e->ff_phase = -1;
+    e->nselftests = 0;
+    e->selftests_wall = 0;
+    e->st_phase = -1;
+    e->st_read_this_drive = false;
+    e->bat_rest_v = e->bat_crank_v = e->bat_off_h = NAN;
+    e->support_logged = 0;
+    e->profile_stale = true;
+    unlock(e);
+    if (had_one) cn_log(e, 'w', "This is another car, VIN %s. Its drives, codes and odometer are kept apart from the one before", vin);
+    else cn_log(e, 'i', "VIN %s", vin);
+}
+
+/* The car said its VIN. True when that makes it another car than the one remembered. */
+static bool take_vin(cn_engine *e, const char *vin)
+{
+    e->vin_read = true;
+    if (!strcmp(e->vin, vin)) {
+        if (e->unplugged) {
+            lock(e);
+            e->unplugged = false;
+            e->odo_here = e->last_odo_km > 0;
+            unlock(e);
+            if (!cn_adapter(e)) cn_log(e, 'i', "CANary had been unplugged; it is still in the same car");
         }
-        vin[17] = 0;
-        if (ok) {
-            e->bus_rx++;
-            if (strcmp(e->vin, vin) != 0) {
-                cn_strlcpy(e->vin, vin, sizeof(e->vin));
-                cn_log(e, 'i', "VIN %s", vin);
-            }
-            return;
+        cn_trip_car(e);
+        return false;
+    }
+    if (!e->vin[0] && !e->unplugged) { /* the same car, which had not said it before */
+        lock(e);
+        cn_strlcpy(e->vin, vin, sizeof(e->vin));
+        unlock(e);
+        cn_log(e, 'i', "VIN %s", vin);
+        cn_trip_car(e);
+        return true;
+    }
+    other_car(e, vin);
+    return true;
+}
+
+/* One question for the VIN: the answer of the engine if there is one, else of the first unit that gives one.
+ * from: the unit whose word counts. */
+static bool ask_vin(cn_engine *e, const cn_addr *a, const uint8_t *req, int rl, char *vin, bool *engine)
+{
+    static cn_isotp_msg msgs[4]; /* only the vehicle task asks */
+    e->bus_tx++;
+    int n = cn_isotp_request_multi(&e->pf, a, req, rl, msgs, 4, 400);
+    bool got = false;
+    *engine = false;
+    for (int i = 0; i < n && !*engine; i++) {
+        const uint8_t *d = msgs[i].data;
+        if (msgs[i].len < 17 + rl || d[0] != req[0] + 0x40 || d[1] != req[1]) continue;
+        char one[18];
+        memcpy(one, d + msgs[i].len - 17, 17);
+        one[17] = 0;
+        if (!cn_vin_ok(one)) continue;
+        bool from_engine = !e->obd_rx || msgs[i].id == e->obd_rx;
+        if (got && !from_engine) continue;
+        memcpy(vin, one, sizeof(one));
+        got = true;
+        *engine = from_engine;
+    }
+    if (got) e->bus_rx++;
+    return got;
+}
+
+/* The address requests to the engine alone go to, from the one it answers with. */
+static bool engine_addr(const cn_engine *e, cn_addr *a)
+{
+    uint32_t rx = e->obd_rx;
+    memset(a, 0, sizeof(*a));
+    a->rx = rx;
+    a->ext = e->can_ext;
+    if (!e->can_ext && rx >= 0x7E8 && rx <= 0x7EF) a->tx = rx - 8;
+    else if (e->can_ext && (rx & 0xFFFFFF00u) == 0x18DAF100u) a->tx = 0x18DA00F1u | ((rx & 0xFFu) << 8);
+    else return false;
+    return true;
+}
+
+/* Reads the VIN from the car. True when the car turned out to be another one. */
+static bool read_vin(cn_engine *e)
+{
+    static const uint8_t obd[2] = {0x09, 0x02}, uds[3] = {0x22, 0xF1, 0x90};
+    char vin[18] = "", again[18];
+    bool engine = false, same;
+    cn_addr alone;
+    e->vin_tries++;
+    e->vin_next_ms = now_ms(e) + VIN_AGAIN_MS;
+    bool got = ask_vin(e, &e->obd, obd, 2, vin, &engine);
+    /* the engine's own word counts: a transmission from a scrapyard may still name the car it came from */
+    if ((!got || !engine) && engine_addr(e, &alone)) {
+        char own[18];
+        if (ask_vin(e, &alone, obd, 2, own, &same) || ask_vin(e, &alone, uds, 3, own, &same)) {
+            memcpy(vin, own, sizeof(vin));
+            got = engine = true;
         }
     }
+    if (!got) return false;
+    if (e->vin[0] && strcmp(vin, e->vin) != 0) {
+        /* Another car is a big thing to say: only when the engine says it, or the device was unplugged, and twice the same. */
+        if (!engine && !e->unplugged) return false;
+        bool who;
+        if (!(ask_vin(e, &e->obd, obd, 2, again, &who) && !strcmp(again, vin)) &&
+            !(engine_addr(e, &alone) && (ask_vin(e, &alone, obd, 2, again, &who) || ask_vin(e, &alone, uds, 3, again, &who)) && !strcmp(again, vin)))
+            return false;
+    }
+    return take_vin(e, vin);
 }
 
 /* ───────────── trouble codes ───────────── */
@@ -1783,6 +1986,8 @@ static void periodic(cn_engine *e, int64_t now)
             }
         }
         unlock(e);
+        /* powered over USB: it is out of the socket, and may go into another car's next */
+        if (!cn_adapter(e) && v < 6.0f && !e->unplugged) cn_engine_unplugged(e);
     }
     /* trip tick: 2 Hz */
     cn_trip *t = &e->trip;
@@ -1826,6 +2031,10 @@ static void fuel_watch(cn_engine *e, cn_trip *t)
     if (isnan(fl) || fl < 0 || fl > 100) return;
     t->fuel_now = fl;
     if (t->fuel_checked) return;
+    if (cn_car_unsure(e)) { /* compared with another car's tank it would look like a fill-up */
+        t->fuel_checked = e->vin_tries >= VIN_TRIES;
+        return;
+    }
     t->fuel_checked = true;
     if (!isnan(e->fuel_last) && fl - e->fuel_last >= FILLUP_RISE) {
         char json[120];
@@ -1862,6 +2071,8 @@ void cn_vehicle_step(cn_engine *e)
             if (!e->pf.elm) cn_log(e, 'i', "Vehicle answered: CAN %d kbit/s, %d-bit identifiers", e->can_bitrate / 1000, e->can_ext ? 29 : 11);
             e->detect_fails = 0;
             e->last_response_ms = now_ms(e);
+            e->vin_read = false; /* read again each time the car comes on */
+            e->vin_tries = 0;
             set_state(e, CN_VS_IDENT);
         } else {
             e->detect_fails++;
@@ -1872,10 +2083,8 @@ void cn_vehicle_step(cn_engine *e)
 
     case CN_VS_IDENT:
         read_pid_support(e);
-        if (!e->vin_tried || !e->vin[0]) {
-            read_vin(e);
-            e->vin_tried = true;
-        }
+        /* one try, or three when much depends on it: it was unplugged, and the car before did say its VIN */
+        for (int k = cn_car_unsure(e) ? 3 : 1; k > 0 && !e->vin_read && e->vin_tries < VIN_TRIES; k--) read_vin(e);
         cn_engine_reload_profile(e);
         p = e->profile;
         lock(e);
@@ -1884,7 +2093,7 @@ void cn_vehicle_step(cn_engine *e)
         recompute_needed(e);
         for (int i = 0; i < p->nrequests; i++) p->requests[i].next_ms = 0;
         unlock(e);
-        if (p->can_bitrate && p->can_bitrate != e->can_bitrate && !e->pf.elm) {
+        if (p->can_bitrate && p->can_bitrate != e->can_bitrate && !e->pf.elm && !e->unplugged) {
             /* the selected profile pins a different bit rate than detection found: detect again */
             set_state(e, CN_VS_DETECT);
             break;
@@ -1910,6 +2119,9 @@ void cn_vehicle_step(cn_engine *e)
             cn_discover_step(e); /* every eighth step still polls, so an engine start is noticed */
         else if (e->dtc_phase >= 0 && !heartbeat_only)
             dtc_step(e);
+        else if (!e->vin_read && e->vin_tries < VIN_TRIES && now >= e->vin_next_ms && !heartbeat_only) {
+            if (read_vin(e)) e->profile_change_pending = true;
+        }
         else if (e->vs == CN_VS_RUN && e->ff_phase >= 0 && (e->extra_tick++ % 3) == 0)
             cn_freeze_step(e);
         else if (e->vs == CN_VS_RUN && e->st_phase >= 0 && (e->extra_tick++ % 3) == 0)

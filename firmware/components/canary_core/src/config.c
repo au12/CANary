@@ -118,6 +118,8 @@ bool cn_config_from_json(cn_config *c, const char *json)
         while (n && c->gb_url[n - 1] == '/') c->gb_url[--n] = 0;
         get_secret(gb, "api_key", c->gb_api_key, sizeof(c->gb_api_key));
         get_int(gb, "vehicle_id", &c->gb_vehicle_id, 0, 1000000);
+        get_str(gb, "vehicle_vin", c->gb_vin, sizeof(c->gb_vin));
+        if (c->gb_vin[0] && !cn_vin_ok(c->gb_vin)) c->gb_vin[0] = 0;
         get_bool(gb, "upload_logs", &c->gb_upload_logs);
         get_str(gb, "odometer_unit", c->odo_unit, sizeof(c->odo_unit));
         if (strcmp(c->odo_unit, "km") != 0) cn_strlcpy(c->odo_unit, "mi", sizeof(c->odo_unit));
@@ -201,6 +203,7 @@ char *cn_config_to_json(const cn_config *c, bool redact)
     else
         cn_jw_kstr(&w, "api_key", c->gb_api_key);
     cn_jw_kint(&w, "vehicle_id", c->gb_vehicle_id);
+    if (c->gb_vin[0]) cn_jw_kstr(&w, "vehicle_vin", c->gb_vin);
     cn_jw_kbool(&w, "upload_logs", c->gb_upload_logs);
     cn_jw_kstr(&w, "odometer_unit", c->odo_unit);
     cn_jw_knum(&w, "odometer_offset", c->odo_offset, 1);

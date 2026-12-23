@@ -6,8 +6,9 @@
  * Secure Connections, bonded); on top of that nothing but pairing is accepted until the phone shows the
  * device's code or a key it was given.
  *
- * Three phones can be connected at once, each in a slot of its own: a family's phones ride in the same
- * car, and a phone that holds the only connection without using it would keep the others out.
+ * One phone has CANary at a time (cn_seat, in canary_core/link.c). There are three slots all the same: a
+ * second phone has to be able to ask, and to take over when its owner says so. It is hung up on within
+ * seconds unless it gets the seat.
  *
  * Who does what: the Bluetooth host's callbacks only note what happened and put it in a queue. The link
  * task takes everything out of that queue in order and is the only one that touches a cn_link, so a
@@ -363,6 +364,10 @@ static void look_after(slot_t *s, int64_t now)
         return;
     }
     cn_link_poll(&s->link);
+    if (cn_link_unwanted(&s->link)) {
+        hang_up(s, "another phone has CANary");
+        return;
+    }
     if (s->link.v2 && !s->asked_phy && now - s->since_ms > 4000) {
         /* half the airtime for the same bytes; asked once things are quiet, some phones trip over it earlier */
         s->asked_phy = true;
@@ -446,7 +451,7 @@ int ble_http(const cn_http_req *req, cn_http_resp *resp)
 bool ble_phone_here(void)
 {
     for (int i = 0; s_running && i < SLOTS; i++)
-        if (s_slots[i].link.authed) return true;
+        if (s_slots[i].link.seated) return true;
     return false;
 }
 

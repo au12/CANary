@@ -30,6 +30,7 @@ struct simcar {
     double phase; /* script time at t = 0 */
     int seg_i;        /* segment the script is in, and when it began (script time) */
     double seg_t0;
+    int vin_asked;
     bool natural;     /* everyday driving: speed wanders, the weather changes, the tank gets refilled */
     double t;
     uint32_t rng;
@@ -674,7 +675,7 @@ static int engine_did(simcar *c, uint16_t did, uint8_t *o)
     case 0xF187: return text_did(o, "04L906056KF ");
     case 0xF189: return text_did(o, "0003");
     case 0xF18C: return text_did(o, "SN8833112211");   /* this unit's serial number: a report leaves it out */
-    case 0xF190: return text_did(o, c->cfg.vin);
+    case 0xF190: return c->cfg.no_vin || c->vin_asked++ < c->cfg.vin_after ? -1 : text_did(o, c->cfg.vin);
     case 0xF191: return text_did(o, "04L907309B ");
     case 0xF197: return text_did(o, "R4 2.0l TFSI");
     case 0xF19E: return text_did(o, "EV_ECM20TFS0114L906259AH");
@@ -851,6 +852,10 @@ static void engine_request(simcar *c, const uint8_t *req, int len, bool function
     }
     case 0x09:
         if (len >= 2 && req[1] == 0x02) {
+            if (c->cfg.no_vin || c->vin_asked++ < c->cfg.vin_after) {
+                if (!functional) negative(c, resp_id, ext, 0x09, 0x12);
+                return;
+            }
             out[0] = 0x49;
             out[1] = 0x02;
             out[2] = 0x01;
@@ -1140,6 +1145,11 @@ void simcar_rx(simcar *c, const cn_can_frame *f)
             tlen = 3;
         }
         if (tcm && c->cfg.tcm_first) respond(c, 0x7E9, 0x7E1, false, tout, tlen);
+        if (c->cfg.tcm_vin && req[0] == 0x09 && len >= 2 && req[1] == 0x02) {
+            uint8_t v[20] = {0x49, 0x02, 0x01};
+            memcpy(v + 3, c->cfg.tcm_vin, 17);
+            respond(c, 0x7E9, 0x7E1, false, v, 20);
+        }
         engine_request(c, req, len, true, 0x7E8, 0x7E0, false);
         if (tcm && !c->cfg.tcm_first && (req[1] == 0x00 || req[1] == 0x0D)) {
             if (req[1] == 0x00) {

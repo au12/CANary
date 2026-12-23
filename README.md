@@ -113,10 +113,12 @@ CANary uses the same flash layout as the stock firmware, so you can go back the 
 
 The easy way is the Glovebox phone app: in the car with the ignition on, **Settings > Car device > Add a device**, then tap it. The app works out which car it is in from the VIN and checks that Glovebox hears from it. After that the phone connects by itself in the car, collects every drive and brings it to Glovebox, with or without internet on the way. CANary needs no Wi-Fi, address or key for that. How it works is in [docs/phone-link.md](docs/phone-link.md).
 
+A CANary belongs to its car, not to a phone. Whoever drives, their phone is only the way out: one phone has CANary at a time, the first that connects, and every drive goes to the car whose VIN it was recorded with. Move CANary to another car and it notices by itself; if that car isn't in Glovebox yet, Glovebox (0.14) offers to add it.
+
 Without the app:
 
 1. Run Glovebox (`ghcr.io/au12/glovebox`) and turn on **Admin > CANary**.
-2. Open the vehicle in Glovebox and choose **CANary**, then **Settings**. The page shows three values: the server's address, the vehicle number and, if your Glovebox has a login, a key it makes for you.
+2. Open the vehicle in Glovebox and choose **CANary**, then **Settings**. The page shows three values: the server's address, the vehicle number (only for a car that gives no VIN) and, if your Glovebox has a login, a key it makes for you.
 3. Enter them on the device under **Settings > Glovebox**.
 
 The device checks in within a minute, and again every time it joins Wi-Fi.
@@ -145,11 +147,11 @@ The details are in [docs/how-it-works.md](docs/how-it-works.md).
 
 Tested, for every release:
 
-- The whole engine (bus protocol, polling, checks, trip recording, upload, power decisions) runs unmodified on a desktop against a simulated car, with about 1,000 automated checks over whole simulated drives and 60 simulated days of use.
+- The whole engine (bus protocol, polling, checks, trip recording, upload, power decisions) runs unmodified on a desktop against a simulated car, with about 2,000 automated checks over whole simulated drives and 120 simulated days of use, and through being moved from car to car.
 - The pages in a real browser at phone and desktop sizes: every Settings page, downloads in a browser and in the phone app's way, updating, testing a car for a profile and the profile tools (`tools/ui-check.js`).
 - The full path from device to Glovebox: a simulated fortnight of driving uploaded over the real protocol, analysed by the server and compared with the device's own verdicts.
 - An OBD dongle: a simulated one, slow, with the habits of cheap clones, on every kind of bus from CAN to KWP2000. A healthy car gets no finding through any of them, and both apps' own code records a drive through it and brings it to a real server.
-- The way through a phone: the engine, both apps' own link code and a real server, over a simulated radio that is slow, stalls and drops every few seconds, with CANary restarting halfway and two phones in one car.
+- The way through a phone: the engine, both apps' own link code and a real server, over a simulated radio that is slow, stalls and drops every few seconds, with CANary restarting halfway, two phones in one car, and CANary moved to another car.
 - The firmware builds for the WiCAN Pro without warnings.
 
 On a real car: the Tiguan above, its drives uploaded to Glovebox. Not yet:

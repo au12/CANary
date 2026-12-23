@@ -118,6 +118,10 @@ static void *serve_slot(void *arg)
         if (now_s() - polled > 0.5) {
             polled = now_s();
             cn_link_poll(&s->link);
+            if (cn_link_unwanted(&s->link)) {
+                reason = 0x16; /* CANary hung up: another phone has it */
+                break;
+            }
         }
     }
 out:

@@ -79,7 +79,9 @@ in smaller ones where the connection is slow.
 }
 ```
 
-`vehicle.state` is one of `starting`, `detecting`, `identifying`, `ignition_on`, `running`,
+`vehicle.vin` is empty and `vehicle.unsure` `true` from the moment the device is plugged in after having been
+unplugged until it has read this car's VIN; there is no odometer either then, since the last one may be another
+car's. `vehicle.state` is one of `starting`, `detecting`, `identifying`, `ignition_on`, `running`,
 `off`. `health.worst` is `ok`, `advisory`, `warning`, `critical` or `nodata`. `sync.mode` is
 `canary` (Glovebox), `lubelogger` (odometer only) or `none`.
 
@@ -141,7 +143,7 @@ lower limit (the same monitor, unit and value); such a pair is judged against th
 | `POST /api/update/check` | Asks GitHub for the newest release now (needs Wi-Fi with internet) |
 | `POST /api/update/install` | Downloads the newest release, checks it against the release's `SHA256SUMS` and installs it, then restarts. Only with the car parked. |
 | `POST /api/update/begin`, `/chunk?offset=N`, `/finish`, `/abort` | An update sent by the phone app, for a device without internet: `begin` takes `{"size", "sha256", "version"}` and answers the piece size; each `chunk` is that many bytes in base64; `finish` checks the SHA-256 and that it is CANary firmware, then restarts into it. |
-| `GET /api/link` | The Bluetooth pairing code (`code`), how many phones are paired (`phones`), whether the first phone can pair without the code (`open_setup`), and how the link has been doing: how many phones collect drives right now (`collecting`), counts since the start, and the last 16 connections (`sessions`: when, how long, bytes each way, requests, and `reason`, why it ended). See [phone-link.md](phone-link.md). |
+| `GET /api/link` | The Bluetooth pairing code (`code`), how many phones are paired (`phones`), whether the first phone can pair without the code (`open_setup`), and how the link has been doing: how many phones collect drives right now (`collecting`), which phone has CANary (`seat`: `taken`, `phone`, `connected`, `since_s`, how often that changed and how many were `turned_away`), counts since the start, and the last 16 connections (`sessions`: when, how long, bytes each way, requests, and `reason`, why it ended). See [phone-link.md](phone-link.md). |
 | `POST /api/link/new-code` | Makes a new pairing code and forgets every paired phone. Not accepted over the Bluetooth link itself. |
 | `POST /api/mark` | "Mark this moment": `{"note": "..."}` (optional) puts a marker in the drive being recorded, shown on its charts in Glovebox, and in debug mode's record. `409` when there is neither. |
 | `POST /api/codes/clear` | `{"confirm": "clear"}`. Clears stored trouble codes (OBD service 04) and replies with the codes it cleared. Only from the Glovebox phone app, with the ignition on and the engine off: `403` from anywhere else, `400` without the confirmation, `409` when the engine is running or the car refuses. |
@@ -162,7 +164,9 @@ lower limit (the same monitor, unit and value); such a pair is judged against th
 ```
 
 `power.wake_voltage` is kept between 12.8 and 14.4 V. `wifi.ap_mode` is `0` to run the device's own network only when no known network is in range
-and `1` to keep it on. `vehicle.profile` is `auto` or a profile id. `glovebox.odometer_unit`
+and `1` to keep it on. `vehicle.profile` is `auto` or a profile id. `vehicle.profile`, the tuned-engine setting, `glovebox.vehicle_id` and
+`glovebox.odometer_offset` belong to the car, not to the device: CANary keeps them for each VIN, and has the right
+ones again when it is moved back. `glovebox.odometer_unit`
 and `odometer_offset` apply only to a plain LubeLogger server. `debug.on` switches the detailed record
 on; it ends by itself at `until` (unix seconds), or after a week when that isn't given.
 
@@ -181,6 +185,7 @@ the rest):
   "awake_because": "a phone is collecting drives", "wifi": false, "profile": "9e697770", "debug": false, "share": true,
   "drives": [
     { "id": "20261221T170609Z-7313", "start": 1797872769, "duration_s": 1510, "distance_km": 19.4, "raw": 1911204,
+      "vin": "3VV2B7AX5JM012345",
       "state": "ready", "enc": "cnz", "size": 181151, "final": true, "crc": "5c1b07aa", "rawcrc": "90ab44d1",
       "held_by": "Pixel 9 3f2", "held_at": 1798000000 } ],
   "more": 0 }
@@ -188,6 +193,8 @@ the rest):
 
 - `rev` goes up whenever something in the list changes. `profile` is the hash of the vehicle profile in
   use. `share` is false when **Upload recorded drives** is switched off; the list is then empty.
+- `vin` at the top is the car CANary is in now; on a drive it is the car that drive was recorded in (0.10.0).
+  `unsure` with it, `true`: unplugged since a VIN was last read, and this car hasn't given one.
 - `state` is `recording` (growing), `packing` or `ready`. Only a `final` drive has its checksums: `crc`
   of the packed file, `rawcrc` of the recording inside it (CRC-32). `pct` says how far packing is.
   `enc` is `cnz` for a packed drive, empty for one that goes as it was recorded.

@@ -1535,7 +1535,7 @@ const Pages = {
           <label>Glovebox address<input class="field" name="url" type="url" inputmode="url" placeholder="http://192.168.1.10:8080" value="${esc(g.url)}" autocapitalize="none" spellcheck="false"></label>
           <label>API key<input class="field" name="api_key" type="password" autocomplete="off" placeholder="${g.api_key_set ? 'Saved. Type to replace it' : 'Paste the key'}"><small>Glovebox makes one on the car’s CANary page. Leave it empty if your Glovebox has no sign-in.</small></label>
           <div class="row">
-            <label>Vehicle number<input class="field" name="vehicle_id" type="number" min="1" inputmode="numeric" value="${g.vehicle_id || ''}"><small>On the same page in Glovebox.</small></label>
+            <label>Vehicle number<input class="field" name="vehicle_id" type="number" min="1" inputmode="numeric" value="${g.vehicle_id || ''}"><small>On the same page in Glovebox. It goes by the VIN, so this is only needed for a car that gives none, for LubeLogger and for a Glovebox before 0.14.</small></label>
             <label>Odometer unit<select class="field" name="odometer_unit"><option value="mi"${g.odometer_unit === 'km' ? '' : ' selected'}>Miles</option><option value="km"${g.odometer_unit === 'km' ? ' selected' : ''}>Kilometres</option></select><small>For a plain LubeLogger server.</small></label>
           </div>
           <label>Odometer correction<input class="field" name="odometer_offset" type="number" step="0.1" value="${g.odometer_offset || 0}"><small>Added to readings sent to a plain LubeLogger server, for a car whose instrument cluster was replaced. With Glovebox, set it on the car’s CANary page.</small></label>
@@ -1548,7 +1548,7 @@ const Pages = {
       let head, text, l = 'ok';
       if (!sy.configured && st.phones) { head = 'Through the phone app'; text = 'The Glovebox app collects the drives over Bluetooth and delivers them. Nothing has to be filled in here.'
         + (st.phone && st.phone.waiting ? ` ${st.phone.waiting} ${plural(st.phone.waiting, 'drive')} waiting for the phone.` : ' The phone has every drive.'); }
-      else if (!sy.configured) { l = 'nodata'; head = 'Not connected'; text = 'Pair the Glovebox app, or enter the address and vehicle number below.'; }
+      else if (!sy.configured) { l = 'nodata'; head = 'Not connected'; text = 'Pair the Glovebox app, or enter its address below.'; }
       else if (sy.busy) { l = 'nodata'; head = sy.up_total > 0 ? `Uploading a drive, ${Math.round(100 * sy.up_done / sy.up_total)}%` : 'Syncing now'; text = `${sy.pending_trips} ${plural(sy.pending_trips, 'drive')} waiting.`; }
       else if (sy.last_error) { l = 'warning'; head = 'The last sync failed'; text = sy.last_error; }
       else if (known(sy.last_ok)) {
@@ -1562,7 +1562,8 @@ const Pages = {
 
   phone: {
     html() {
-      return `${subHead('Phone app', 'The Glovebox app connects to CANary over Bluetooth in the car: live readings and codes on the phone, and it collects your drives and brings them to Glovebox. Up to three phones at once.')}
+      return `${subHead('Phone app', 'The Glovebox app connects to CANary over Bluetooth in the car: live readings and codes on the phone, and it collects your drives and brings them to Glovebox. One phone at a time: the first to connect has CANary for the drive.')}
+        <div class="sheet set-card"><div class="set-row state" id="pgSeat"></div></div>
         <div class="sheet set-card"><div class="set-row block" id="pgLink"><span class="muted">Loading</span></div></div>
         <p class="footnote">Pair from the app: Settings, then CANary. The first phone needs no code. After that, a phone signed in to Glovebox gets the code from Glovebox by itself, or you type the code shown here.</p>
         <div id="pgSessions"></div>
@@ -1570,19 +1571,27 @@ const Pages = {
     },
     after() { Pages.phone.load(); },
     tick() { Pages.phone.load(); },
+    /* the phone that has CANary */
+    seat(d) {
+      const s = d.seat || {}, who = s.phone || 'A phone';
+      if (!s.taken) return `${lamp('nodata')}<div><b>No phone has CANary</b><span>The first one to connect gets it.</span></div>`;
+      if (!s.connected) return `${lamp('advisory')}<div><b>${esc(who)} just dropped out</b><span>Its place is kept for a minute, then another phone can step in.</span></div>`;
+      return `${lamp('ok')}<div><b>${esc(who)} has CANary</b><span>For ${dur(s.since_s)}. Another phone can step in when this one has been gone for a minute, or take over with “Use this phone instead” in its app.</span></div>`;
+    },
     /* the last connections, with why each ended in words */
     sessions(d) {
       const why = { 8: 'out of range', 19: 'the app let go', 21: 'CANary went to sleep', 22: 'CANary hung up', 5: 'pairing failed', 6: 'the phone or CANary lost the pairing', 34: 'the phone stopped answering', 62: 'could not connect' };
       const list = (d.sessions || []).slice(0, 6);
       if (!list.length) return '';
-      return `<h2 class="set-label">Last connections</h2><div class="sheet set-card">${list.map(x => `<div class="set-row info"><span>${esc(x.phone || (x.stage > 1 ? 'A phone' : 'Did not sign in'))}<small class="muted"> ${known(x.at) ? esc(whenIn(x.at)) : ''}</small></span><b>${x.reason ? `${dur(x.secs)}, ${esc(why[x.reason] || `ended (${x.reason})`)}` : `connected, ${dur(x.secs)}`}</b></div>`).join('')}</div>`;
+      return `<h2 class="set-label">Last connections</h2><div class="sheet set-card">${list.map(x => `<div class="set-row info"><span>${esc(x.phone || (x.stage > 1 ? 'A phone' : 'Did not sign in'))}<small class="muted"> ${known(x.at) ? esc(whenIn(x.at)) : ''}</small></span><b>${x.stage === 4 ? 'another phone had CANary' : x.reason ? `${dur(x.secs)}, ${esc(why[x.reason] || `ended (${x.reason})`)}` : `connected, ${dur(x.secs)}`}</b></div>`).join('')}</div>`;
     },
     async load() {
       try {
         const d = await api('/api/link');
         S.link = d;
+        setHTML($('#pgSeat'), this.seat(d));
         setHTML($('#pgLink'), `<span class="muted">Pairing code</span><p class="pair-code" aria-label="Pairing code">${esc(d.code.slice(0, 3))} ${esc(d.code.slice(3))}</p>
-          <span class="muted">${d.phones ? `${d.phones} ${plural(d.phones, 'phone')} paired.` : d.open_setup ? 'No phone paired yet. The first phone pairs without this code.' : 'No phone paired yet.'}${d.collecting ? ` Connected now: ${esc(d.phone || 'a phone')}.` : ''}</span>`);
+          <span class="muted">${d.phones ? `${d.phones} ${plural(d.phones, 'phone')} paired.` : d.open_setup ? 'No phone paired yet. The first phone pairs without this code.' : 'No phone paired yet.'}</span>`);
         setHTML($('#pgSessions'), this.sessions(d));
       } catch (e) {
         setHTML($('#pgLink'), `<span class="muted">${esc(e.message)}</span>`);
@@ -1607,7 +1616,7 @@ const Pages = {
       const v = st.vehicle;
       setHTML($('#pgCar'), [
         infoRow('Car', CAR_STATE[v.state] || v.state, v.state === 'running' ? 'good' : v.state === 'ignition_on' ? 'busy' : null),
-        infoRow('VIN', v.vin || 'Not read yet'),
+        infoRow('VIN', v.vin || (v.unsure ? 'CANary was unplugged. It reads the VIN when the ignition comes on' : 'Not read yet')),
         infoRow('Profile in use', v.profile.name),
         infoRow('Connection', v.can_bitrate ? `CAN at ${v.can_bitrate / 1000} kbit/s, ${v.can_id_bits}-bit` : 'Not detected yet'),
         infoRow('Readings', `${v.signals_live} of ${v.signals_total} on this car${v.learning ? `, still testing ${v.learning}` : ''}`),

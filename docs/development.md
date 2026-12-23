@@ -39,6 +39,9 @@ Then open `http://localhost:8088`.
 | `--wifi home\|always\|never` | When the simulated Wi-Fi is connected: only while parked (default), always, never |
 | `--glovebox URL --vehicle N [--key K]` | Sync with a real Glovebox |
 | `--state DIR` | Where settings and the "SD card" live (default `/tmp/canary-sim`) |
+| `--device ID` | Another CANary than the usual one, with drives of its own |
+| `--vin VIN\|none`, `--odometer KM` | The car's VIN (`none`: it gives none) and its odometer |
+| `--unplugged 1` | The device was unplugged since the last run with this `--state`. With another `--vin` it was moved to that car |
 | `--link PORT` | The Bluetooth link on a TCP port, for the Glovebox apps' own code to talk to: each piece is preceded by its length in two bytes |
 | `--link-kbps N`, `--link-latency MS` | How fast that link is, and how late |
 | `--link-drop N`, `--link-stall MS` | It drops about every N seconds; it goes silent for that long now and then |
@@ -63,7 +66,7 @@ build-host/canary-elm --port 35000 --scenario bmw --latency 60 --minutes 12
 ```
 
 `--scenario bmw|worn|generic`, `--bus 1..5` for a car from before CAN, `--clone 1` for a dongle that lacks what cheap ones lack,
-`--parked 1` for the ignition on without a drive, `--speed X`. Glovebox's `apps/android/tools/dongle-rig.sh` and
+`--parked 1` for the ignition on without a drive, `--speed X`, `--vin VIN` for another car. Glovebox's `apps/android/tools/dongle-rig.sh` and
 `tools/link-rig/dongle.sh` run both apps' own code against it.
 
 `sim/simelm.c` is the dongle. When a real one does something odd, a dongle report says what: make the simulated one do it too,
@@ -124,8 +127,9 @@ same for `UBSAN_OPTIONS`) to keep a sanitizer report. Glovebox has a matching mu
 
 `tools/link-rig` in au12/glovebox runs the whole way of a drive without a car or a phone: this
 engine (`canary-sim --link`), the Android and the iPhone app's own link, courier and deliverer, and a
-real Glovebox server, over a radio that is slow, stalls, drops, or goes away while CANary restarts. Run
-it after any change to `link.c`, `outbox.c`, `api.c` or the apps' side of them. It is what found the
+real Glovebox server, over a radio that is slow, stalls, drops, or goes away while CANary restarts, with two phones, in a
+new car and moved from one car to another. Run it after any change to `link.c`, `outbox.c`, `api.c`, to how the VIN is read, or
+to the apps' side of them, and once against the last release of the apps and the server: people update in any order. It is what found the
 profile that was too big for the link and stopped every drive behind it.
 
 The link's messages are described in [phone-link.md](phone-link.md). A change to them has three sides:
@@ -224,7 +228,7 @@ is `build/canary.bin`, which is the file the update page takes.
 ```
 firmware/main/app_main.c   start-up, recovery mode, the button, going to sleep
 firmware/main/plat.c       the engine's platform interface on ESP-IDF: CAN, HTTP client, settings
-firmware/main/ble.c        Bluetooth: up to three phones, their pieces in and out
+firmware/main/ble.c        Bluetooth: phones, one of which has CANary, their pieces in and out
 firmware/main/update.c     firmware updates, from GitHub or a phone
 firmware/main/net.c        Wi-Fi: known networks, own access point, captive portal, mDNS, network time
 firmware/main/web.c        the HTTP server, firmware update

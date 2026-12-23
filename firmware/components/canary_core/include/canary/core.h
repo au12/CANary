@@ -154,6 +154,9 @@ typedef struct cn_platform {
     /* Optional: an OBD dongle with an ELM327 command set (elm.c), instead of a CAN controller of our own. Every
      * request goes through it, after the read-only check, and polling is paced for it (vehicle.c, "slow"). */
     struct cn_elm *elm;
+    /* Optional: true when the device had no power before this start (pulled out of the socket, or the car's battery
+     * was off), so it may sit in another car now. Waking from sleep and restarting are no such thing. */
+    bool (*lost_power)(void *ctx);
 } cn_platform;
 
 /* The clock is believed only between these (2024-01-01 and 2040-01-01, UTC). A real-time clock that lost
@@ -569,6 +572,7 @@ typedef struct {
     char gb_url[128];
     char gb_api_key[80];
     int gb_vehicle_id;
+    char gb_vin[18];     /* the car that number is for; empty = whichever car this is */
     bool gb_upload_logs;
     char odo_unit[4]; /* "mi" or "km": used when talking to a plain LubeLogger server */
     double odo_offset;
@@ -622,6 +626,10 @@ typedef struct {
     int64_t start_rel;  /* undated drive: its start on the platform's relative clock (rel_s), 0 = unknown */
     int64_t held_at;    /* a phone has all of it and will deliver it (unix time, 1 = clock unknown); 0 = no */
     char held_by[24];   /* that phone's name */
+    char vin[18];       /* the car it was recorded in, empty when the car didn't say */
+    char phone[24];     /* the phone that had CANary during it, for the longest part */
+    bool unsure;        /* recorded after the device had been unplugged, in a car that gave no VIN although the one before did */
+    int64_t busy_ms;    /* this boot only: the server said someone else is sending it; not before this moment again */
     /* its packed copy (outbox.c), known once looked at */
     uint8_t pack;       /* CN_PACK_* */
     uint32_t raw_crc, z_crc;
@@ -647,6 +655,11 @@ typedef struct {
     bool fuel_checked;   /* the first fuel level of this drive was compared with the last drive's */
     double fuel_now;     /* the latest fuel level this drive (NAN until read) */
     int marks;           /* "mark this moment" taps this drive */
+    char phone[24];      /* the phone last noted in the recording, and since when */
+    int64_t phone_ms;
+    char phone_most[24]; /* the one that was there longest */
+    int64_t phone_most_ms;
+    char vin[18];        /* the car, as far as the recording says it */
 } cn_trip;
 
 typedef struct {
@@ -823,6 +836,19 @@ typedef struct {
     char phone[24];
 } cn_link_session;
 
+/* One phone at a time (link.c): the first that signs in has CANary to itself for the drive. */
+typedef struct {
+    uint32_t who;       /* the phone that has it: a hash of its key, 0 = nobody */
+    char phone[24];     /* what it calls itself; empty until it said hello */
+    const void *link;   /* the connection it has it on, NULL while it is gone */
+    int64_t since_ms;   /* when it got it */
+    int64_t lost_ms;    /* when its connection ended: its place is kept for a minute */
+    uint32_t changes;   /* times it went from one phone to another since the start */
+    uint32_t turned;    /* times another phone was told it is taken */
+    bool local;         /* the engine runs inside this very phone (a dongle): nobody can take it */
+} cn_seat;
+#define CN_SEAT_KEPT_MS 60000
+
 typedef struct {
     uint32_t connects, signins, refused, tx_fails, relays, relay_fails;
     cn_link_session s[CN_LINK_SESSIONS];
@@ -868,7 +894,14 @@ typedef struct cn_engine {
     bool can_ext;
     bool can_open;
     char vin[18];
-    bool vin_tried;
+    /* Since that VIN was read the device had no power, or the dongle was connected anew: until the car has said its
+     * VIN again it may be in another one. Kept across restarts. */
+    bool unplugged;
+    bool vin_read;         /* the car has said it since it came on */
+    bool odo_here;         /* last_odo_km was read in the car the device is in now */
+    uint8_t vin_tries;     /* since it came on */
+    int64_t vin_next_ms;
+    bool profile_stale;    /* another car: what the loaded profile holds is of the one before, even if the profile fits both */
     uint32_t pid_support[7]; /* mode 01 bitmaps for 0x01-0xE0 */
     bool pid_support_known;
     uint32_t obd_rx;          /* the unit whose bitmaps those are (the engine, normally 7E8); standard readings ask it */
@@ -902,6 +935,7 @@ typedef struct cn_engine {
     cn_sync sync;
     cn_outbox outbox;
     cn_link_stats link;
+    cn_seat seat;
     cn_trace_state trace;
     cn_adhoc adhoc;
     cn_discover discover;
@@ -1000,6 +1034,17 @@ void cn_engine_save_config(cn_engine *e);
 void cn_vehicle_step(cn_engine *e);
 /* The app knows the car is awake (its Bluetooth came up, the dongle just connected): look for it now. */
 void cn_engine_wake(cn_engine *e);
+/* The device had no power, or the dongle was connected anew: it may sit in another car now. Until the car has given
+ * its VIN again (or clearly gives none), nothing read from it is put down to the car before. */
+void cn_engine_unplugged(cn_engine *e);
+/* 17 characters a VIN can be made of (no I, O or Q), and no filler such as all ones. */
+bool cn_vin_ok(const char *vin);
+/* The VIN of the car the device is in now, "" when it isn't known; and whether that is because the device was
+ * unplugged and this car says none, although the one before did. */
+const char *cn_car_vin(const cn_engine *e);
+bool cn_car_unsure(const cn_engine *e);
+/* The odometer of that car, 0 when it isn't known. */
+double cn_car_odo_km(const cn_engine *e);
 /* The drive is about to end: the odometer before anything else (through a dongle). */
 void cn_engine_want_odometer(cn_engine *e);
 /* What the app that hosts the engine wants to know every few seconds, without reading JSON for it. */
@@ -1071,6 +1116,9 @@ void cn_trip_event(cn_engine *e, const char *kind, const char *json);
 /* "Mark this moment": puts a marker in the drive being recorded, with an optional note (the person
    noticed something). Returns the seconds into the drive, or -1 when no drive is being recorded. */
 double cn_trip_mark(cn_engine *e, const char *note);
+/* Notes in the drive being recorded which phone has CANary, and which car this is once that is known. */
+void cn_trip_phone(cn_engine *e);
+void cn_trip_car(cn_engine *e);
 void cn_trip_end(cn_engine *e, const char *reason);
 void cn_trips_scan(cn_engine *e);
 void cn_trips_retention(cn_engine *e);
@@ -1265,6 +1313,10 @@ typedef struct {
     /* the phone, from its hello: one that collects drives itself needs no uploads made through it */
     bool v2, courier;
     char phone[24], app[16], os[16];
+    uint32_t who;         /* a hash of its key */
+    bool seated;          /* it had the seat on this connection */
+    bool said_bye;        /* it was told that it hasn't any more, or yet */
+    int64_t turned_ms;    /* it was told that another phone has CANary, and should be gone in a moment; 0 = no */
     volatile bool relay_waiting, relay_done;
     volatile bool broken; /* the two sides may be out of step: the radio side should end the connection */
     int relay_status;
@@ -1296,6 +1348,12 @@ int cn_link_http(cn_link *l, const cn_http_req *req, cn_http_resp *resp);
 /* Tells a phone that understands it (protocol 2) that something happened: an 'E' message, JSON. */
 void cn_link_event(cn_link *l, const char *json);
 void cn_link_forget_phones(cn_engine *e);
+/* True when the radio side should hang up on this phone: another one has CANary, and it was told so a moment ago. */
+bool cn_link_unwanted(const cn_link *l);
+/* The engine runs inside a phone app (with a dongle): that phone has it, and the recordings say so. */
+void cn_seat_local(cn_engine *e, const char *phone);
+/* Whether a phone has CANary: connected, or gone for less than a minute. */
+bool cn_seat_taken(const cn_engine *e);
 void cn_link_new_code(cn_engine *e);
 void cn_link_load_code(cn_engine *e);
 int cn_link_phone_count(cn_engine *e);

@@ -35,6 +35,9 @@ typedef struct {
     double oil_reset_km;    /* odometer reading at which the oil service is reset on the dash (0 = never) */
     bool no_multi;          /* answers one identifier per request only, as some control units do */
     double pump_effort;     /* extra fuel pump drive under load, percent (a weak pump, 25 = near its limit) */
+    bool no_vin;            /* gives no VIN at all (many cars from before 2008) */
+    int vin_after;          /* the first so many questions for the VIN stay unanswered */
+    const char *tcm_vin;    /* the transmission gives a VIN too, ahead of the engine: another one when it came from a scrapyard */
 } simcar_cfg;
 
 typedef struct simcar simcar;

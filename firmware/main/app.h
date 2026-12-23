@@ -64,7 +64,7 @@ void ble_start(void);
 void ble_stop(const char *why); /* "sleep" or "restart": tells the phones, hangs up, stops the radio */
 bool ble_relay_ready(void);     /* a phone is there that makes the device's uploads for it */
 int ble_http(const cn_http_req *req, cn_http_resp *resp);
-bool ble_phone_here(void);      /* a signed-in phone is connected */
+bool ble_phone_here(void);      /* the phone that has CANary is connected */
 bool ble_moving_data(void);     /* and something is being sent to it */
 void ble_trace(void);
 TaskHandle_t ble_task(void);

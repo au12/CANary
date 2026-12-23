@@ -90,8 +90,9 @@ static void status_json(cn_engine *e, cn_jw *wp, bool redact)
         snprintf(model, sizeof(model), "%.11s", e->vin);
         cn_jw_kstr(&w, "vin_model", model);
     } else {
-        cn_jw_kstr(&w, "vin", e->vin);
+        cn_jw_kstr(&w, "vin", cn_car_vin(e));
     }
+    if (cn_car_unsure(e)) cn_jw_kbool(&w, "unsure", true); /* unplugged since it was last in a car that said its VIN */
     cn_jw_key(&w, "profile");
     cn_jw_obj(&w);
     cn_jw_kstr(&w, "id", p->id);
@@ -112,7 +113,7 @@ static void status_json(cn_engine *e, cn_jw *wp, bool redact)
 
     cn_json_dongle(e, &w);
     cn_jw_knum(&w, "battery_v", e->vbat, 2);
-    cn_jw_knum(&w, "odometer_km", e->last_odo_km > 0 ? e->last_odo_km : NAN, 1);
+    cn_jw_knum(&w, "odometer_km", cn_car_odo_km(e) > 0 ? cn_car_odo_km(e) : NAN, 1);
     cn_jw_kint(&w, "odometer_time", e->last_odo_wall);
     cn_jw_kbool(&w, "units_imperial", e->cfg.units_imperial);
 
@@ -167,7 +168,7 @@ static void status_json(cn_engine *e, cn_jw *wp, bool redact)
     static const char *const modes[] = {"none", "lubelogger", "canary"};
     cn_jw_key(&w, "sync");
     cn_jw_obj(&w);
-    cn_jw_kbool(&w, "configured", e->cfg.gb_url[0] && e->cfg.gb_vehicle_id > 0);
+    cn_jw_kbool(&w, "configured", e->cfg.gb_url[0] != 0);
     cn_jw_kstr(&w, "mode", modes[e->sync.mode]);
     cn_jw_kbool(&w, "busy", e->sync.busy);
     cn_jw_kint(&w, "last_ok", e->sync.last_ok_wall);
@@ -595,6 +596,11 @@ static void api_config_post(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
     bool old_tuned = e->cfg.tuned;
     bool ok = cn_config_from_json(&e->cfg, req->body);
     if (ok) {
+        /* whoever fills in Glovebox's number for the car means the one CANary is in now */
+        cJSON *d = cJSON_Parse(req->body);
+        if (cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(d, "glovebox"), "vehicle_id")))
+            cn_strlcpy(e->cfg.gb_vin, cn_car_vin(e), sizeof(e->cfg.gb_vin));
+        cJSON_Delete(d);
         e->cfg_gen++;
         e->sync.force = true;
         e->sync.did_connect_sync = false;
@@ -1236,6 +1242,19 @@ static void link_json(cn_engine *e, cn_jw *wp)
     int64_t now = now_ms(e);
     cn_jw_kint(&w, "collecting", e->outbox.phones);
     cn_jw_kstr(&w, "phone", e->outbox.phone);
+    /* the one phone that has CANary */
+    cn_jw_key(&w, "seat");
+    cn_jw_obj(&w);
+    bool taken = cn_seat_taken(e);
+    cn_jw_kbool(&w, "taken", taken);
+    if (taken) {
+        cn_jw_kstr(&w, "phone", e->seat.phone);
+        cn_jw_kbool(&w, "connected", e->seat.link != NULL || e->seat.local);
+        cn_jw_kint(&w, "since_s", (now - e->seat.since_ms) / 1000);
+    }
+    cn_jw_kint(&w, "changes", e->seat.changes);
+    cn_jw_kint(&w, "turned_away", e->seat.turned);
+    cn_jw_end_obj(&w);
     cn_jw_kint(&w, "connects", st->connects);
     cn_jw_kint(&w, "sign_ins", st->signins);
     cn_jw_kint(&w, "refused", st->refused);

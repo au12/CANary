@@ -132,7 +132,9 @@ static char *summary_json(cn_engine *e, const cn_trip_info *ti, const char *reas
     cn_jw_knum(&w, "fuel_l", ti->fuel_l, 2);
     cn_jw_kint(&w, "samples", ti->samples);
     cn_jw_kint(&w, "bytes", (long long)ti->bytes);
-    cn_jw_kstr(&w, "vin", e->vin);
+    cn_jw_kstr(&w, "vin", ti->vin);
+    if (ti->unsure) cn_jw_kbool(&w, "unsure", true);
+    if (ti->phone[0]) cn_jw_kstr(&w, "phone", ti->phone);
     cn_jw_kstr(&w, "profile", p ? p->id : "");
     cn_jw_kstr(&w, "profile_hash", p ? p->hash : "");
     cn_jw_kstr(&w, "fw", CN_FW_VERSION);
@@ -242,7 +244,8 @@ static void trip_begin_locked(cn_engine *e)
     } else {
         snprintf(t->id, sizeof(t->id), "nt-%08x", (unsigned)rnd);
     }
-    t->odo_start_km = e->last_odo_km;
+    t->odo_start_km = cn_car_odo_km(e);
+    cn_strlcpy(t->vin, cn_car_vin(e), sizeof(t->vin));
     t->fuel_now = NAN;
     if (p) {
         cn_monitors_reset(p);
@@ -269,7 +272,7 @@ static void trip_begin_locked(cn_engine *e)
         t->f = fopen(t->path, "w");
         if (t->f) {
             int n = fprintf(t->f, "#CNL 1\n#device %s\n#fw %s\n#vin %s\n#profile %s %s\n#trip %s\n#start %lld\n", e->device_id,
-                            CN_FW_VERSION, e->vin[0] ? e->vin : "-", p->id, p->hash, t->id, (long long)t->start_wall);
+                            CN_FW_VERSION, t->vin[0] ? t->vin : "-", p->id, p->hash, t->id, (long long)t->start_wall);
             if (cn_adapter(e)) /* read through a dongle: readings count for longer than the usual times */
                 n += fprintf(t->f, "#hold fast=%d medium=%d slow=%d rare=%d\n", cn_hold_ms(e, CN_RATE_FAST), cn_hold_ms(e, CN_RATE_MED),
                              cn_hold_ms(e, CN_RATE_SLOW), cn_hold_ms(e, CN_RATE_RARE));
@@ -284,6 +287,56 @@ static void trip_begin_locked(cn_engine *e)
         }
     }
     cn_log(e, 'i', "Trip %s started%s", t->id, t->f ? "" : " (not recording)");
+    cn_trip_phone(e);
+}
+
+/* The phone that has CANary goes into the recording: Glovebox knows whose phone it is, and so who was along. The one
+ * that was there for the longest part of the drive is the drive's. */
+static void phone_time(cn_trip *t, int64_t now)
+{
+    if (!t->phone[0]) return;
+    int64_t ms = now - t->phone_ms;
+    if (ms > t->phone_most_ms || !t->phone_most[0]) {
+        cn_strlcpy(t->phone_most, t->phone, sizeof(t->phone_most));
+        t->phone_most_ms = ms;
+    }
+}
+
+void cn_trip_phone(cn_engine *e)
+{
+    cn_trip *t = &e->trip;
+    tlock(e);
+    if (t->active && e->seat.phone[0] && cn_seat_taken(e) && strcmp(e->seat.phone, t->phone) != 0) {
+        int64_t now = e->pf.mono_ms(e->pf.ctx);
+        phone_time(t, now);
+        cn_strlcpy(t->phone, e->seat.phone, sizeof(t->phone));
+        t->phone_ms = now;
+        cn_buf b;
+        cn_buf_init(&b);
+        cn_jw w;
+        cn_jw_init(&w, &b);
+        cn_jw_obj(&w);
+        cn_jw_kstr(&w, "name", t->phone);
+        cn_jw_end_obj(&w);
+        if (b.p) cn_trip_event(e, "phone", b.p);
+        cn_buf_free(&b);
+    }
+    tunlock(e);
+}
+
+/* The car said its VIN after the drive had begun. */
+void cn_trip_car(cn_engine *e)
+{
+    cn_trip *t = &e->trip;
+    const char *vin = cn_car_vin(e);
+    tlock(e);
+    if (t->active && !t->vin[0] && vin[0]) {
+        char json[40];
+        snprintf(json, sizeof(json), "{\"vin\":\"%s\"}", vin);
+        cn_strlcpy(t->vin, vin, sizeof(t->vin));
+        cn_trip_event(e, "vin", json);
+    }
+    tunlock(e);
 }
 
 void cn_trip_sample(cn_engine *e, int sig, double value, int64_t now_ms)
@@ -378,7 +431,11 @@ static void trip_end_locked(cn_engine *e, const char *reason)
     ti.duration_s = (int)dur;
     ti.distance_km = t->distance_km;
     ti.odo_start_km = t->odo_start_km;
-    ti.odo_end_km = e->last_odo_km;
+    ti.odo_end_km = e->odo_here ? e->last_odo_km : 0;
+    cn_strlcpy(ti.vin, t->vin[0] ? t->vin : cn_car_vin(e), sizeof(ti.vin));
+    ti.unsure = !ti.vin[0] && cn_car_unsure(e);
+    phone_time(t, now);
+    cn_strlcpy(ti.phone, t->phone_most, sizeof(ti.phone));
     if (!isnan(t->fuel_now)) { /* for the next drive's fill-up check */
         e->fuel_last = t->fuel_now;
         char fl[16];
@@ -458,6 +515,9 @@ static bool load_sidecar(const char *path, cn_trip_info *ti)
     NUM("held_at", held_at, int64_t);
 #undef NUM
     if (cJSON_IsString(v = cJSON_GetObjectItemCaseSensitive(d, "held_by"))) cn_strlcpy(ti->held_by, v->valuestring, sizeof(ti->held_by));
+    if (cJSON_IsString(v = cJSON_GetObjectItemCaseSensitive(d, "vin"))) cn_strlcpy(ti->vin, v->valuestring, sizeof(ti->vin));
+    if (cJSON_IsString(v = cJSON_GetObjectItemCaseSensitive(d, "phone"))) cn_strlcpy(ti->phone, v->valuestring, sizeof(ti->phone));
+    ti->unsure = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(d, "unsure"));
     ti->raw_deleted = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(d, "raw_deleted"));
     /* A start no clock could have given (firmware before 0.5 believed a real-time clock that had lost
        power: one said 2110) is the board clock's reading, not the time. Date it like any undated drive. */
@@ -504,6 +564,14 @@ static void recover_trip(cn_engine *e, const char *name)
     while (fgets(line, sizeof(line), f)) {
         size_t n = strlen(line);
         if (at_start) {
+            const char *vin = !strncmp(line, "#vin ", 5) ? line + 5 : line[0] == '!' ? strstr(line, " vin {\"vin\":\"") : NULL;
+            if (vin && line[0] == '!') vin += 13;
+            if (vin && strlen(vin) >= 17) {
+                char one[18];
+                memcpy(one, vin, 17);
+                one[17] = 0;
+                if (cn_vin_ok(one)) memcpy(ti.vin, one, sizeof(one));
+            }
             if (!strncmp(line, "#start ", 7)) ti.start_wall = strtoll(line + 7, NULL, 10);
             else if ((line[0] >= '0' && line[0] <= '9') || line[0] == '!') {
                 char *end;
@@ -535,6 +603,7 @@ static void recover_trip(cn_engine *e, const char *name)
     cn_jw_kint(&w, "start", ti.start_wall);
     cn_jw_kint(&w, "duration_s", ti.duration_s);
     cn_jw_kint(&w, "samples", ti.samples);
+    cn_jw_kstr(&w, "vin", ti.vin);
     cn_jw_kstr(&w, "device", e->device_id);
     cn_jw_kstr(&w, "reason", "power lost");
     cn_jw_end_obj(&w);
@@ -555,6 +624,7 @@ static void recover_trip(cn_engine *e, const char *name)
         cn_jw_kint(&w, "duration_s", ti.duration_s);
         cn_jw_kint(&w, "samples", ti.samples);
         cn_jw_kint(&w, "bytes", (long long)ti.bytes);
+        cn_jw_kstr(&w, "vin", ti.vin);
         cn_jw_kstr(&w, "device", e->device_id);
         cn_jw_kstr(&w, "reason", "power lost");
         cn_jw_kstr(&w, "worst", cn_sev_name(CN_SEV_NODATA));

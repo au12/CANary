@@ -353,6 +353,8 @@ static void drive_json(cn_engine *e, cn_jw *w, const cn_trip_info *ti)
     cn_jw_kint(w, "start", ti->start_wall);
     cn_jw_kint(w, "duration_s", ti->duration_s);
     cn_jw_knum(w, "distance_km", ti->distance_km, 1);
+    cn_jw_kstr(w, "vin", ti->vin); /* the car it was recorded in, which need not be the one the device is in now */
+    if (ti->unsure) cn_jw_kbool(w, "unsure", true);
     cn_jw_kint(w, "raw", (long long)ti->bytes);
     if (ti->pack == CN_PACK_READY) {
         cn_jw_kstr(w, "state", "ready");
@@ -402,7 +404,8 @@ static void list_json(cn_engine *e, cn_jw *wp)
     cn_jw_kint(&w, "uptime_s", (now - e->boot_mono) / 1000);
     cn_jw_kint(&w, "time", wall);
     cn_jw_kint(&w, "rev", o->rev);
-    cn_jw_kstr(&w, "vin", e->vin);
+    cn_jw_kstr(&w, "vin", cn_car_vin(e));
+    if (cn_car_unsure(e)) cn_jw_kbool(&w, "unsure", true);
     cn_jw_kstr(&w, "car", cn_vs_name(e->vs));
     cn_jw_kbool(&w, "driving", e->trip.active);
     cn_jw_kbool(&w, "can_sleep", can_sleep);
@@ -430,6 +433,7 @@ static void list_json(cn_engine *e, cn_jw *wp)
         cn_jw_kint(&w, "start", ti.start_wall);
         cn_jw_kint(&w, "duration_s", ti.duration_s);
         cn_jw_knum(&w, "distance_km", ti.distance_km, 1);
+        cn_jw_kstr(&w, "vin", e->trip.vin);
         cn_jw_kint(&w, "raw", (long long)ti.bytes);
         cn_jw_kstr(&w, "state", "recording");
         cn_jw_kstr(&w, "enc", "cnz");

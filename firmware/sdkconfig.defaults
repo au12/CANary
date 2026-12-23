@@ -58,7 +58,7 @@ CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
 CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=y
 CONFIG_LWIP_SNTP_MAX_SERVERS=2
 
-# Bluetooth LE for the Glovebox phone app (main/ble.c): peripheral only, three phones at a time, bonds kept
+# Bluetooth LE for the Glovebox phone app (main/ble.c): peripheral only; one phone has CANary at a time, the other two slots are for one that asks or takes over; bonds kept
 CONFIG_BT_ENABLED=y
 CONFIG_BT_NIMBLE_ENABLED=y
 CONFIG_BT_NIMBLE_ROLE_CENTRAL=n
@@ -66,7 +66,9 @@ CONFIG_BT_NIMBLE_ROLE_OBSERVER=n
 CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y
 CONFIG_BT_NIMBLE_ROLE_BROADCASTER=y
 CONFIG_BT_NIMBLE_MAX_CONNECTIONS=3
-CONFIG_BT_NIMBLE_MAX_BONDS=6
+CONFIG_BT_NIMBLE_MAX_BONDS=8
+# two per phone (our own, and "service changed"); with the usual 8 a fifth phone threw out the first one's bond
+CONFIG_BT_NIMBLE_MAX_CCCDS=16
 # Every outgoing packet comes from the first of these pools, two blocks each at the default 256 bytes, and
 # the default 12 blocks were gone after six packets: whole packets fit one block now, and there are enough
 # of them to fill the radio's turns (they live in PSRAM).
